@@ -3986,6 +3986,13 @@ class _DetailScreenState extends State<DetailScreen> {
           final palette = ApplePalette.of(ctx);
           final isDark = palette.isDark;
           final tileBg = isDark ? const Color(0xFF242429) : Colors.white;
+          // Mod: explicit contrast (white card + pale text was unreadable):
+          // dark ink on light cards, white ink on dark cards, solid blue
+          // + white text for the selected line, in both themes.
+          final tileTitleColor =
+              isDark ? Colors.white : const Color(0xFF111111);
+          final tileSubtitleColor =
+              isDark ? const Color(0xFFC7C7CC) : const Color(0xFF5F6368);
           final tileBorder = isDark
               ? const Color(0x22FFFFFF)
               : Colors.black.withValues(alpha: 0.08);
@@ -4007,7 +4014,7 @@ class _DetailScreenState extends State<DetailScreen> {
                       child: Text(
                         '当前站点：$capturedSiteName · 共 ${capturedLines.length} 条播放线路',
                         style: TextStyle(
-                          color: palette.labelSecondary,
+                          color: tileSubtitleColor,
                           fontSize: 13.5,
                           fontWeight: FontWeight.w600,
                         ),
@@ -4092,9 +4099,7 @@ class _DetailScreenState extends State<DetailScreen> {
                     final tile = Container(
                       decoration: BoxDecoration(
                         color: selected
-                            ? AppleColors.systemBlue.withValues(
-                                alpha: isDark ? 0.24 : 0.12,
-                              )
+                            ? AppleColors.systemBlue
                             : tileBg,
                         borderRadius: BorderRadius.circular(14),
                         border: Border.all(
@@ -4112,6 +4117,11 @@ class _DetailScreenState extends State<DetailScreen> {
                                 ? const Color(0xFF3A3A3F)
                                 : const Color(0xFF8E8E93)),
                         title: line.name,
+                        titleColor:
+                            selected ? Colors.white : tileTitleColor,
+                        subtitleColor: selected
+                            ? Colors.white.withValues(alpha: 0.85)
+                            : tileSubtitleColor,
                         subtitle: lineSpec.isEmpty
                             ? baseSubtitle
                             : '$baseSubtitle · $lineSpec',
@@ -4130,7 +4140,9 @@ class _DetailScreenState extends State<DetailScreen> {
                                   color: widget.storage.preferredLineName ==
                                           line.name
                                       ? Colors.amber
-                                      : palette.labelSecondary,
+                                      : (selected
+                                          ? Colors.white
+                                          : tileSubtitleColor),
                                 ),
                                 onPressed: () async {
                                   await widget.storage.setPreferredLineName(
@@ -4171,7 +4183,7 @@ class _DetailScreenState extends State<DetailScreen> {
                         child: Text(
                           '其他已聚合站点 (${otherSources.length})',
                           style: TextStyle(
-                            color: palette.labelSecondary,
+                            color: tileSubtitleColor,
                             fontSize: 13.5,
                             fontWeight: FontWeight.w600,
                           ),
@@ -4206,6 +4218,8 @@ class _DetailScreenState extends State<DetailScreen> {
                             ? const Color(0xFF3A3A3F)
                             : const Color(0xFF8E8E93),
                         title: ref.sourceLabel,
+                        titleColor: tileTitleColor,
+                        subtitleColor: tileSubtitleColor,
                         subtitle: subtitle,
                         onTap: () {
                           Navigator.of(ctx).pop();
@@ -4227,6 +4241,8 @@ class _DetailScreenState extends State<DetailScreen> {
                   icon: CupertinoIcons.search,
                   iconBgColor: AppleColors.systemBlue,
                   title: '在其他片源搜索更多来源',
+                  titleColor: tileTitleColor,
+                  subtitleColor: tileSubtitleColor,
                   subtitle: '手动检索当前已启用的全部片源',
                   onTap: () {
                     Navigator.of(ctx).pop();

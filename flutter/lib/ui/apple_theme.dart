@@ -3523,6 +3523,8 @@ class AppleGroupedTile extends StatelessWidget {
   final String? trailingText;
   final Widget? trailing;
   final VoidCallback? onTap;
+  final Color? titleColor;
+  final Color? subtitleColor;
   const AppleGroupedTile({
     super.key,
     required this.icon,
@@ -3533,12 +3535,15 @@ class AppleGroupedTile extends StatelessWidget {
     this.trailingText,
     this.trailing,
     this.onTap,
+    this.titleColor,
+    this.subtitleColor,
   });
   @override
   Widget build(BuildContext context) {
     if (usesWindowsSettings(context)) {
       return WinSettingsRow(title: title, subtitle: subtitle, icon: icon,
-          value: trailingText, trailing: trailing, onTap: onTap);
+          value: trailingText, trailing: trailing, onTap: onTap,
+          titleColor: titleColor);
     }
     final palette = ApplePalette.of(context);
     final content = ConstrainedBox(
@@ -3580,7 +3585,7 @@ class AppleGroupedTile extends StatelessWidget {
                   Text(
                     title,
                     style: TextStyle(
-                      color: palette.labelPrimary,
+                      color: titleColor ?? palette.labelPrimary,
                       fontSize: 15.5,
                       fontWeight: FontWeight.w600,
                       letterSpacing: 0.1,
@@ -3594,7 +3599,7 @@ class AppleGroupedTile extends StatelessWidget {
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        color: palette.labelSecondary,
+                        color: subtitleColor ?? palette.labelSecondary,
                         fontSize: 12.5,
                         height: 1.38,
                         letterSpacing: 0.1,
