@@ -169,14 +169,36 @@ class _WindowsImmersiveFrameState extends State<WindowsImmersiveFrame>
     if (mounted && _isFocused) setState(() => _isFocused = false);
   }
 
+  Rect? _preFullScreenBounds;
+  bool _preFullScreenMaximized = false;
+
+  // mod: 放大键 = true fullscreen (covers taskbar); again = back to the
+  // previous normal window size. Applies to main window and player.
   Future<void> _toggleMaximize() async {
     try {
-      if (await windowManager.isMaximized()) {
-        await windowManager.unmaximize();
-        if (mounted) setState(() => _isMaximized = false);
+      if (await windowManager.isFullScreen()) {
+        await windowManager.setFullScreen(false);
+        if (_preFullScreenMaximized) {
+          await windowManager.maximize();
+        } else if (_preFullScreenBounds != null) {
+          await windowManager.unmaximize();
+          await windowManager.setBounds(_preFullScreenBounds);
+        }
+        if (mounted) {
+          setState(() {
+            _isFullScreen = false;
+            _isMaximized = _preFullScreenMaximized;
+          });
+        }
       } else {
-        await windowManager.maximize();
-        if (mounted) setState(() => _isMaximized = true);
+        _preFullScreenMaximized = await windowManager.isMaximized();
+        _preFullScreenBounds = await windowManager.getBounds();
+        await windowManager.setFullScreen(true);
+        if (!await windowManager.isFullScreen()) {
+          await Future<void>.delayed(const Duration(milliseconds: 120));
+          await windowManager.setFullScreen(true);
+        }
+        if (mounted) setState(() => _isFullScreen = true);
       }
     } catch (_) {}
   }
@@ -201,8 +223,7 @@ class _WindowsImmersiveFrameState extends State<WindowsImmersiveFrame>
           ),
           child: widget.child,
         ),
-        if (!_isFullScreen)
-          Positioned(
+        Positioned(
             top: 0,
             left: 0,
             right: 0,
@@ -218,7 +239,7 @@ class _WindowsImmersiveFrameState extends State<WindowsImmersiveFrame>
                 ),
               ),
               child: WindowsTitleBar(
-                isMaximized: _isMaximized,
+                isMaximized: _isMaximized || _isFullScreen,
                 isFocused: _isFocused,
                 onMinimize: () => unawaited(windowManager.minimize()),
                 onToggleMaximize: _toggleMaximize,
