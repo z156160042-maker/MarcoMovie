@@ -427,6 +427,29 @@ class _ModBadgeTitleLoaderState extends State<ModBadgeTitleLoader> {
   }
 }
 
+/// Movie detection for intro/outro gating. A movie line often lists
+/// several quality/file variants as "episodes" (count > 1), so count
+/// alone is not enough: TMDB mediaType=movie, or no SxxExx/episode
+/// marker with a >60min runtime, or a single-episode line all count
+/// as a movie. Only clear multi-episode series enable skip/mark.
+bool modIsMovieContent({
+  required int episodeCount,
+  required String title,
+  required String episodeName,
+  int durationSec = 0,
+  String mediaType = '',
+}) {
+  if (mediaType == 'movie') return true;
+  final parsed = SeasonEpisodeParser.parse('$title $episodeName');
+  final episodic = parsed.hasSeason || parsed.hasEpisode;
+  if (episodic) return false;
+  if (durationSec > 3600) return true;
+  if (episodeCount <= 1) return true;
+  // Count > 1 but no episode marker and runtime unknown/short: treat
+  // as series only once a plausible episode runtime is known.
+  return durationSec == 0;
+}
+
 /// Bottom-right intro/outro skip-or-mark overlay (three tiers).
 class ModSkipOverlay extends StatefulWidget {
   final String site;
@@ -474,7 +497,8 @@ class _ModSkipOverlayState extends State<ModSkipOverlay> {
   @override
   void didUpdateWidget(ModSkipOverlay old) {
     super.didUpdateWidget(old);
-    if (_key != _loadedKey) {
+    if (_key != _loadedKey ||
+        (old.durationSec == 0 && widget.durationSec > 0)) {
       _dismissed = false;
       _retries = 0;
       _load();
@@ -492,10 +516,17 @@ class _ModSkipOverlayState extends State<ModSkipOverlay> {
     _loadedKey = key;
     final parsed = SeasonEpisodeParser.parse(
         '${widget.title} ${widget.episodeName}');
-    // Movies / single-episode content: no skip-or-mark button and no
-    // auto-skip. Multi-episode lines enable it; a lone netdisk episode
-    // file still counts as a series when it carries SxxExx markers.
-    if (widget.episodeCount <= 1 && !parsed.hasSeason && !parsed.hasEpisode) {
+    final match = await ManualMatchStore.lookup(
+        title: widget.title, fileName: widget.episodeName);
+    // Movies: no skip-or-mark button, no auto-skip (see modIsMovieContent;
+    // quality-variant "episodes" on a movie line must not enable it).
+    if (modIsMovieContent(
+      episodeCount: widget.episodeCount,
+      title: widget.title,
+      episodeName: widget.episodeName,
+      durationSec: widget.durationSec,
+      mediaType: match?.mediaType ?? '',
+    )) {
       if (mounted && key == _loadedKey) {
         setState(() {
           _window = null;
@@ -506,8 +537,6 @@ class _ModSkipOverlayState extends State<ModSkipOverlay> {
     }
     final season = parsed.season ?? 1;
     final episode = parsed.episode ?? (widget.episodeIndex + 1);
-    final match = await ManualMatchStore.lookup(
-        title: widget.title, fileName: widget.episodeName);
     final opted = await IntroSkipStore.isOptedOut(widget.site, widget.title);
     final window = opted
         ? null
@@ -541,6 +570,15 @@ class _ModSkipOverlayState extends State<ModSkipOverlay> {
   @override
   Widget build(BuildContext context) {
     if (!_loaded || _dismissed || _optedOut) return const SizedBox.shrink();
+    // Runtime may arrive after load; re-check movie gate at build time.
+    if (modIsMovieContent(
+      episodeCount: widget.episodeCount,
+      title: widget.title,
+      episodeName: widget.episodeName,
+      durationSec: widget.durationSec,
+    )) {
+      return const SizedBox.shrink();
+    }
     final pos = widget.positionSec;
     final dur = widget.durationSec;
     final w = _window;

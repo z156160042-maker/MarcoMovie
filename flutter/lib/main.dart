@@ -161,6 +161,11 @@ Future<void> main(List<String> args) async {
       IndependentPlayerWindow.payloadPathFromArgs(args);
   if (modPlayerPayload != null && Platform.isWindows) {
     // Mod: independent player window (child process, player only).
+    // Roomy default size so controls never crowd the video.
+    try {
+      await windowManager.setSize(const Size(1280, 720));
+      await windowManager.center();
+    } catch (_) {}
     runApp(ModPlayerWindowApp(payloadPath: modPlayerPayload));
     return;
   }

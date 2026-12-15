@@ -1336,16 +1336,24 @@ class _PlayerScreenState extends State<PlayerScreen>
     Duration? durationOverride,
   }) {
     if (!_canRunSkipCountdown || _skipCountdown.isActive) return;
-    // Mod: movies / single-episode content never auto-skip intro/outro.
-    if (_isWindowsPlayerPlatform && _currentLine.episodes.length <= 1) {
-      return;
-    }
     final pos = positionOverride ?? _position;
     final effectiveDur = durationOverride ??
         (_duration.inMilliseconds > 0
             ? _duration
             : Duration(milliseconds: _lastKnownDurationMs));
     if (effectiveDur <= Duration.zero) return;
+    // Mod: movies never auto-skip intro/outro. Movie lines often list
+    // quality variants as episodes, so use the shared smart gate
+    // (no SxxExx + >60min runtime = movie) instead of count alone.
+    if (_isWindowsPlayerPlatform &&
+        modIsMovieContent(
+          episodeCount: _currentLine.episodes.length,
+          title: _displayTitle,
+          episodeName: _currentEpisode.name,
+          durationSec: effectiveDur.inSeconds,
+        )) {
+      return;
+    }
 
     if (!_outroSkippedForSession &&
         _skipOutroSec > 0 &&

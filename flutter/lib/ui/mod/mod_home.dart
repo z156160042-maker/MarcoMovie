@@ -7,7 +7,6 @@
 // which searches only the user's own sources.
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui' as ui;
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import '../../core/curated_discovery.dart';
@@ -156,16 +155,23 @@ class _ModHomeCarouselState extends State<ModHomeCarousel> {
   final _page = PageController();
   Timer? _timer;
   int _index = 0;
+  int _offset = 0;
   bool _hover = false;
   final Map<String, String> _backdropCache = {};
 
   List<CmsVideo> get _items {
     final src = widget.items.take(8).toList();
-    if (src.isNotEmpty) return src;
-    final curated = _liveItems('weekly_trending');
-    return (curated.isNotEmpty ? curated : _liveItems('cn_hot'))
-        .take(8)
-        .toList();
+    final base = src.isNotEmpty
+        ? src
+        : () {
+            final curated = _liveItems('weekly_trending');
+            return (curated.isNotEmpty ? curated : _liveItems('cn_hot'))
+                .take(8)
+                .toList();
+          }();
+    if (base.length < 2 || _offset == 0) return base;
+    final o = _offset % base.length;
+    return [...base.sublist(o), ...base.sublist(0, o)];
   }
 
   bool get _fromCurated => widget.items.isEmpty;
@@ -259,6 +265,35 @@ class _ModHomeCarouselState extends State<ModHomeCarousel> {
                       Center(child: _arrow(CupertinoIcons.chevron_right, 1)),
                 ),
                 Positioned(
+                  right: 22,
+                  bottom: 14,
+                  child: Material(
+                    color: Colors.black.withValues(alpha: .38),
+                    borderRadius: BorderRadius.circular(999),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(999),
+                      onTap: () => setState(() {
+                        _offset += 4;
+                        _index = 0;
+                      }),
+                      child: const Padding(
+                        padding:
+                            EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                          Icon(CupertinoIcons.arrow_2_circlepath,
+                              color: Colors.white, size: 14),
+                          SizedBox(width: 6),
+                          Text('换一批',
+                              style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600)),
+                        ]),
+                      ),
+                    ),
+                  ),
+                ),
+                Positioned(
                   left: 0,
                   right: 0,
                   bottom: 16,
@@ -323,41 +358,30 @@ class _ModHomeCarouselState extends State<ModHomeCarousel> {
         final url = snap.data ?? CuratedDiscoveryService.backdropFor(v);
         return Stack(fit: StackFit.expand, children: [
           const ColoredBox(color: Color(0xFF10141C)),
-          // Ambient blurred fill from the same frame (no crop of the
-          // main image itself).
+          // Yumilo-style hero: TMDB backdrop landscape frame fills the
+          // whole carousel (cover). Portrait-poster fallback also covers
+          // (top-anchored) instead of a blurred contain layout.
           if (url.isNotEmpty)
-            ImageFiltered(
-              imageFilter: ui.ImageFilter.blur(sigmaX: 28, sigmaY: 28),
-              child: PosterImage(
-                url: url,
-                title: v.title,
-                fit: BoxFit.cover,
-                placeholder: const ColoredBox(color: Color(0xFF10141C)),
-              ),
-            ),
-          // Main backdrop: original frame, fully visible, uncropped.
-          if (url.isNotEmpty)
-            Align(
-              alignment: Alignment.centerRight,
-              child: PosterImage(
-                url: url,
-                title: v.title,
-                fit: BoxFit.contain,
-                alignment: Alignment.centerRight,
-                placeholder: const SizedBox.shrink(),
-              ),
+            PosterImage(
+              url: url,
+              title: v.title,
+              fit: BoxFit.cover,
+              alignment: url == v.poster
+                  ? Alignment.topCenter
+                  : Alignment.center,
+              placeholder: const ColoredBox(color: Color(0xFF10141C)),
             ),
           const DecoratedBox(
             decoration: BoxDecoration(
               gradient: LinearGradient(
-                begin: Alignment.centerLeft,
-                end: Alignment.centerRight,
+                begin: Alignment.bottomLeft,
+                end: Alignment.topRight,
                 colors: [
                   Color(0xE60A0D12),
-                  Color(0x990A0D12),
-                  Color(0x1A0A0D12),
+                  Color(0x730A0D12),
+                  Color(0x000A0D12),
                 ],
-                stops: [0.0, 0.45, 0.85],
+                stops: [0.0, 0.45, 0.9],
               ),
             ),
           ),
@@ -413,6 +437,19 @@ class _ModHomeCarouselState extends State<ModHomeCarousel> {
                   Text(meta,
                       style: const TextStyle(
                           color: Color(0xE6FFFFFF), fontSize: 14)),
+                ],
+                if (v.description.trim().isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 520),
+                    child: Text(
+                      v.description.trim(),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          color: Color(0xCCFFFFFF), fontSize: 13, height: 1.45),
+                    ),
+                  ),
                 ],
                 const SizedBox(height: 22),
                 FilledButton.icon(

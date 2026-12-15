@@ -11,6 +11,260 @@ extension _WindowsShell on _AdaptiveShellState {
     }
   }
 
+  // mod: phone-style 多仓与订阅管理. The upstream depot picker silently
+  // returns when the config has no sub-depots (the common case: several
+  // subscriptions, no depots), so the home 多仓 button looked dead.
+  Future<void> _showModDepotDialog() async {
+    final subs = widget.storage
+        .getSubscriptions()
+        .where((s) => !s.isEffectivelyPrivate)
+        .toList();
+    final depots = _config?.depots ?? const <CmsDepot>[];
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('多仓与订阅管理'),
+        content: SizedBox(
+          width: 640,
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            const Align(
+              alignment: Alignment.centerLeft,
+              child: Text('点选切换接口 · 当前启用的订阅带勾选标记',
+                  style: TextStyle(fontSize: 12.5, color: Colors.grey)),
+            ),
+            const SizedBox(height: 12),
+            if (subs.isEmpty && depots.isEmpty)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 24),
+                child: Text('还没有订阅，点下方「导入新源」添加'),
+              ),
+            if (subs.isNotEmpty)
+              Flexible(
+                child: GridView.builder(
+                  shrinkWrap: true,
+                  gridDelegate:
+                      const SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: 2,
+                    mainAxisExtent: 76,
+                    crossAxisSpacing: 10,
+                    mainAxisSpacing: 10,
+                  ),
+                  itemCount: subs.length,
+                  itemBuilder: (_, i) {
+                    final sub = subs[i];
+                    final current = sub.enabled;
+                    return Material(
+                      color: current
+                          ? const Color(0xFF1D4ED8)
+                          : const Color(0xFF232936),
+                      borderRadius: BorderRadius.circular(14),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(14),
+                        onTap: () async {
+                          // Phone semantics: one current interface.
+                          for (final other in subs) {
+                            await widget.storage.toggleSubscriptionEnabled(
+                                other.id, other.id == sub.id);
+                          }
+                          if (ctx.mounted) Navigator.of(ctx).pop();
+                          _reloadSavedConfig();
+                        },
+                        child: Padding(
+                          padding: const EdgeInsets.all(14),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Row(children: [
+                                if (current) ...[
+                                  const Icon(CupertinoIcons.checkmark_alt,
+                                      color: Colors.white, size: 16),
+                                  const SizedBox(width: 4),
+                                ],
+                                Expanded(
+                                  child: Text(sub.name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 15,
+                                          fontWeight: FontWeight.w600)),
+                                ),
+                              ]),
+                              const SizedBox(height: 4),
+                              Text(
+                                '${current ? '当前 · ' : ''}${sub.siteCount} 片源',
+                                style: const TextStyle(
+                                    color: Color(0xB3FFFFFF), fontSize: 12),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            if (depots.isNotEmpty) ...[
+              const SizedBox(height: 14),
+              const Align(
+                alignment: Alignment.centerLeft,
+                child: Text('多仓子仓库',
+                    style:
+                        TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+              ),
+              const SizedBox(height: 8),
+              Flexible(
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: depots.length,
+                  itemBuilder: (_, i) => ListTile(
+                    dense: true,
+                    leading: const Icon(CupertinoIcons.archivebox),
+                    title: Text(depots[i].name),
+                    onTap: () {
+                      Navigator.of(ctx).pop();
+                      _switchToDepotDirect(depots[i]);
+                    },
+                  ),
+                ),
+              ),
+            ],
+          ]),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Navigator.of(ctx).pop();
+              _showImportConfigDialog();
+            },
+            child: const Text('导入新源'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('关闭'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // mod: phone-style 切换片源 grid (current check + favourite star).
+  Future<void> _showModSiteDialog() async {
+    final pool = _privateSessionUnlocked
+        ? (_config?.privateSupportedSites ?? const <CmsSite>[])
+        : (_config?.publicSupportedSites ?? const <CmsSite>[]);
+    final sites = [
+      for (final s in pool)
+        if (s.supported) s,
+      for (final s in pool)
+        if (!s.supported) s,
+    ];
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlgState) {
+          final prefKey = widget.storage.preferredSiteKey;
+          return AlertDialog(
+            title: Text('切换片源（可用 ${sites.where((s) => s.supported).length} / 共 ${sites.length}）'),
+            content: SizedBox(
+              width: 680,
+              height: 520,
+              child: sites.isEmpty
+                  ? const Center(child: Text('当前接口没有片源，先点「多仓」切换或导入'))
+                  : GridView.builder(
+                      gridDelegate:
+                          const SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: 3,
+                        mainAxisExtent: 84,
+                        crossAxisSpacing: 10,
+                        mainAxisSpacing: 10,
+                      ),
+                      itemCount: sites.length,
+                      itemBuilder: (_, i) {
+                        final s = sites[i];
+                        final current = s.key == _activeSite?.key;
+                        final fav = s.key == prefKey;
+                        return Material(
+                          color: current
+                              ? const Color(0xFF1D4ED8)
+                              : const Color(0xFF232936),
+                          borderRadius: BorderRadius.circular(14),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(14),
+                            onTap: () {
+                              Navigator.of(ctx).pop();
+                              _selectSiteDirect(s);
+                            },
+                            child: Padding(
+                              padding: const EdgeInsets.all(12),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(children: [
+                                    if (current) ...[
+                                      const Icon(CupertinoIcons.checkmark_alt,
+                                          color: Colors.white, size: 15),
+                                      const SizedBox(width: 3),
+                                    ],
+                                    Expanded(
+                                      child: Text(s.name,
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                              color: s.supported
+                                                  ? Colors.white
+                                                  : const Color(0x80FFFFFF),
+                                              fontSize: 13.5,
+                                              fontWeight: FontWeight.w600)),
+                                    ),
+                                    InkWell(
+                                      onTap: () async {
+                                        await widget.storage
+                                            .setPreferredSiteKey(
+                                                fav ? '' : s.key);
+                                        setDlgState(() {});
+                                      },
+                                      child: Icon(
+                                        fav
+                                            ? CupertinoIcons.star_fill
+                                            : CupertinoIcons.star,
+                                        color: fav
+                                            ? const Color(0xFFFACC15)
+                                            : const Color(0x99FFFFFF),
+                                        size: 17,
+                                      ),
+                                    ),
+                                  ]),
+                                  const Spacer(),
+                                  Text(
+                                    current
+                                        ? '默认分组 · 当前片源'
+                                        : (s.supported ? '默认分组' : '电脑版不支持'),
+                                    style: const TextStyle(
+                                        color: Color(0xB3FFFFFF),
+                                        fontSize: 11.5),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: const Text('关闭'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
   Widget _buildWindowsShell(BuildContext context) {
     final appearance = WindowsAppearanceScope.of(context);
     final width = MediaQuery.sizeOf(context).width;
@@ -101,11 +355,11 @@ extension _WindowsShell on _AdaptiveShellState {
                                   children: [
                                     WinButton('多仓',
                                         icon: CupertinoIcons.archivebox,
-                                        onPressed: _showDepotPickerDialog),
+                                        onPressed: _showModDepotDialog),
                                     WinButton('换源',
                                         icon: CupertinoIcons
                                             .arrow_right_arrow_left,
-                                        onPressed: _showSitePickerDialog),
+                                        onPressed: _showModSiteDialog),
                                   ]);
                               if (navBox.maxWidth < 620) {
                                 return Row(children: [

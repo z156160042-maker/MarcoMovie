@@ -15,6 +15,7 @@ import '../../core/cms_client.dart';
 import '../../core/models.dart';
 import '../../core/storage_service.dart';
 import '../player_screen.dart';
+import '../windows_appearance.dart';
 
 class ModPlayerPayload {
   final String siteKey;
@@ -141,6 +142,7 @@ class ModPlayerWindowApp extends StatefulWidget {
 
 class _ModPlayerWindowAppState extends State<ModPlayerWindowApp> {
   Widget? _player;
+  StorageService? _storage;
   String _error = '';
 
   @override
@@ -171,6 +173,7 @@ class _ModPlayerWindowAppState extends State<ModPlayerWindowApp> {
       final payload = ModPlayerPayload.fromJson(jsonDecode(raw));
       if (payload == null) throw StateError('bad payload');
       final storage = await StorageService.init();
+      _storage = storage;
       final client = CmsClient();
       final sites = storage.loadAllKnownSitesForOfflinePrivacy();
       CmsSite? site;
@@ -211,10 +214,22 @@ class _ModPlayerWindowAppState extends State<ModPlayerWindowApp> {
 
   @override
   Widget build(BuildContext context) {
+    // WindowsAppearanceHost is required for the slim desktop player
+    // chrome (DesktopPlayerHud: full-bleed video, thin progress bar,
+    // compact bottom icon row). Without it the player fell back to the
+    // crowded generic overlay with the right-side tool dock.
+    final home = _player == null
+        ? null
+        : (_storage == null
+            ? _player
+            : WindowsAppearanceHost(
+                directory: _storage!.dataDirectory,
+                child: _player!,
+              ));
     return MaterialApp(
       debugShowCheckedModeBanner: false,
       theme: ThemeData.dark(useMaterial3: true),
-      home: _player ??
+      home: home ??
           Scaffold(
             backgroundColor: Colors.black,
             body: Center(

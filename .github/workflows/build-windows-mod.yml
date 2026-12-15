@@ -67,10 +67,10 @@ jobs:
           [System.IO.File]::WriteAllText("$PWD/dist/$zipName.sha256", "$hash  $zipName`n", [System.Text.Encoding]::ASCII)
           python ../scripts/platform_package_names.py --folder dist --platform windows --version "$version"
           if ($LASTEXITCODE -ne 0) { exit 1 }
+      # Mod: portable zip only — user downloads, unzips, runs. No
+      # setup exe / sha256 clutter in the artifact.
       - uses: actions/upload-artifact@v4
         with:
           name: MarcoMovie-Windows-x64
-          path: |
-            flutter/dist/*.exe
-            flutter/dist/*.zip
-            flutter/dist/*.sha256
+          path: flutter/dist/*portable*.zip
+          if-no-files-found: error
