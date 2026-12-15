@@ -82,7 +82,7 @@ class ManualMatchStore {
 
   /// mod: 默认背景 — forget the manual match so the detail page falls
   /// back to the default theme background.
-  static Future<void> clear({String title = '', String folderName = ''}) async {
+  static Future<void> clearMatch({String title = '', String folderName = ''}) async {
     final map = await _load(_kMatches);
     for (final c in [title, folderName]) {
       if (c.trim().isEmpty) continue;

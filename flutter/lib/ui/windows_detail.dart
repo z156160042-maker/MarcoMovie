@@ -260,7 +260,7 @@ extension _WindowsDetail on _DetailScreenState {
               rawTitle: _video.title,
             );
             if (match != null && match.tmdbId < 0) {
-              await ManualMatchStore.clear(title: _video.title);
+              await ManualMatchStore.clearMatch(title: _video.title);
               if (mounted) _updateWindowsState(() {});
             } else if (match != null) {
               await ManualMatchStore.save(match, title: _video.title);
@@ -2271,7 +2271,7 @@ extension _WindowsDetail on _DetailScreenState {
       rawTitle: _video.title,
     );
     if (match != null && match.tmdbId < 0) {
-      await ManualMatchStore.clear(title: _video.title);
+      await ManualMatchStore.clearMatch(title: _video.title);
       if (mounted) _updateWindowsState(() {});
     } else if (match != null) {
       await ManualMatchStore.save(match, title: _video.title);
