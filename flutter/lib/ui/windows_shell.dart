@@ -15,10 +15,24 @@ extension _WindowsShell on _AdaptiveShellState {
   // returns when the config has no sub-depots (the common case: several
   // subscriptions, no depots), so the home 多仓 button looked dead.
   Future<void> _showModDepotDialog() async {
-    final subs = widget.storage
+    // Mod: 多仓单选 — exactly one current warehouse. If several were
+    // left enabled (e.g. synced from elsewhere), keep the first and
+    // disable the rest so home/site-picker/search only use one仓.
+    var subs = widget.storage
         .getSubscriptions()
         .where((s) => !s.isEffectivelyPrivate)
         .toList();
+    final enabledSubs = subs.where((s) => s.enabled).toList();
+    if (enabledSubs.length > 1) {
+      for (final extra in enabledSubs.skip(1)) {
+        await widget.storage.toggleSubscriptionEnabled(extra.id, false);
+      }
+      _reloadSavedConfig();
+      subs = widget.storage
+          .getSubscriptions()
+          .where((s) => !s.isEffectivelyPrivate)
+          .toList();
+    }
     final depots = _config?.depots ?? const <CmsDepot>[];
     await showDialog<void>(
       context: context,
@@ -29,7 +43,7 @@ extension _WindowsShell on _AdaptiveShellState {
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             const Align(
               alignment: Alignment.centerLeft,
-              child: Text('点选切换接口 · 当前启用的订阅带勾选标记',
+              child: Text('单选：点选切换到该仓，旧仓自动停用 · 当前仓带勾选标记',
                   style: TextStyle(fontSize: 12.5, color: Colors.grey)),
             ),
             const SizedBox(height: 12),
@@ -61,7 +75,8 @@ extension _WindowsShell on _AdaptiveShellState {
                       child: InkWell(
                         borderRadius: BorderRadius.circular(14),
                         onTap: () async {
-                          // Phone semantics: one current interface.
+                          // Mod: single-select — enabling this仓
+                          // disables every other仓.
                           for (final other in subs) {
                             await widget.storage.toggleSubscriptionEnabled(
                                 other.id, other.id == sub.id);
