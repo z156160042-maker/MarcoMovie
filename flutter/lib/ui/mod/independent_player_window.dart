@@ -55,6 +55,11 @@ class ModPlayerPayload {
 class IndependentPlayerWindow {
   static const argPrefix = '--mod-player=';
 
+  /// Child exits with this code when it fails to boot (payload unreadable,
+  /// site missing, detail fetch failed) so the parent can fall back to
+  /// in-window playback instead of leaving a black error window.
+  static const bootFailureExitCode = 42;
+
   /// Parent process args, captured in main() so a --data-dir override
   /// is forwarded to the child (same profile/config).
   static List<String> parentArgs = const [];
@@ -75,29 +80,45 @@ class IndependentPlayerWindow {
     try {
       payloadFile = File(
           '${Directory.systemTemp.path}${Platform.pathSeparator}'
-          'marco_mod_player_${DateTime.now().millisecondsSinceEpoch}.json');
-      await payloadFile.writeAsString(jsonEncode(payload.toJson()));
+          'marco_mod_player_${pid}_'
+          '${DateTime.now().microsecondsSinceEpoch}.json');
+      // Flush to disk before spawning so the child never races a
+      // half-written (or not-yet-visible) payload file.
+      await payloadFile.writeAsString(jsonEncode(payload.toJson()),
+          flush: true);
+      if (!await payloadFile.exists() || await payloadFile.length() == 0) {
+        return false;
+      }
       final forwarded = parentArgs
           .where((a) => a.startsWith('--data-dir'))
           .toList();
+      // NOTE: must NOT use ProcessStartMode.detached/detachedWithStdio:
+      // for detached processes exitCode completes immediately, so the
+      // finally-block deleted the payload before the child read it
+      // (PathNotFoundException on the temp json) and the main window
+      // restored instantly. Normal mode makes exitCode wait for the
+      // real child exit; drain stdio so a chatty child cannot block
+      // on a full pipe.
       final process = await Process.start(
         Platform.resolvedExecutable,
         ['$argPrefix${payloadFile.path}', ...forwarded],
-        mode: ProcessStartMode.detachedWithStdio,
       );
+      process.stdout.listen((_) {}, onError: (_) {});
+      process.stderr.listen((_) {}, onError: (_) {});
       if (minimizeMain) {
         try {
           await windowManager.minimize();
         } catch (_) {}
       }
-      await process.exitCode;
+      final code = await process.exitCode;
       if (minimizeMain) {
         try {
           await windowManager.restore();
           await windowManager.focus();
         } catch (_) {}
       }
-      return true;
+      // Child boot failure -> caller falls back to in-window playback.
+      return code != bootFailureExitCode;
     } catch (_) {
       return false;
     } finally {
@@ -130,7 +151,23 @@ class _ModPlayerWindowAppState extends State<ModPlayerWindowApp> {
 
   Future<void> _boot() async {
     try {
-      final raw = await File(widget.payloadPath).readAsString();
+      // Retry briefly: antivirus/indexing can delay temp-file visibility
+      // for a freshly spawned process on Windows.
+      String? raw;
+      for (var attempt = 0; attempt < 25 && raw == null; attempt++) {
+        try {
+          raw = await File(widget.payloadPath).readAsString();
+        } catch (_) {
+          await Future<void>.delayed(const Duration(milliseconds: 200));
+        }
+      }
+      if (raw == null) {
+        throw PathNotFoundException(widget.payloadPath, const OSError());
+      }
+      // Payload consumed; remove it now (parent also cleans up).
+      try {
+        await File(widget.payloadPath).delete();
+      } catch (_) {}
       final payload = ModPlayerPayload.fromJson(jsonDecode(raw));
       if (payload == null) throw StateError('bad payload');
       final storage = await StorageService.init();
@@ -163,7 +200,12 @@ class _ModPlayerWindowAppState extends State<ModPlayerWindowApp> {
         );
       });
     } catch (e) {
-      if (mounted) setState(() => _error = '独立播放窗口启动失败：$e');
+      // Do not sit on a black error screen: exit with the boot-failure
+      // code so the parent restores itself and falls back to in-window
+      // playback. Keep the message briefly in case exit is delayed.
+      if (mounted) setState(() => _error = '独立播放窗口启动失败，正在回退窗内播放…');
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      exit(IndependentPlayerWindow.bootFailureExitCode);
     }
   }
 
