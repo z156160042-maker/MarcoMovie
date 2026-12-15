@@ -10,6 +10,7 @@ import 'dart:math' as math;
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import '../../core/curated_discovery.dart';
+import '../../core/mod/mod_prefs.dart';
 import '../../core/mod/tmdb_client.dart';
 import '../../core/models.dart';
 import '../poster_image.dart';
@@ -180,6 +181,8 @@ class _ModHomeCarouselState extends State<ModHomeCarousel> {
   void initState() {
     super.initState();
     CuratedDiscoveryService.warmupRevision.addListener(_onData);
+    ModPrefs.carouselEnabled.addListener(_onData);
+    ModPrefs.carouselIntervalSec.addListener(_startTimer);
     _startTimer();
   }
 
@@ -189,7 +192,9 @@ class _ModHomeCarouselState extends State<ModHomeCarousel> {
 
   void _startTimer() {
     _timer?.cancel();
-    _timer = Timer.periodic(const Duration(seconds: 6), (_) {
+    final interval = ModPrefs.carouselIntervalSec.value;
+    if (interval <= 0) return; // auto-rotate off
+    _timer = Timer.periodic(Duration(seconds: interval), (_) {
       if (!mounted || _hover || _items.length < 2) return;
       final next = (_index + 1) % _items.length;
       _page.animateToPage(next,
@@ -203,6 +208,8 @@ class _ModHomeCarouselState extends State<ModHomeCarousel> {
     _timer?.cancel();
     _page.dispose();
     CuratedDiscoveryService.warmupRevision.removeListener(_onData);
+    ModPrefs.carouselEnabled.removeListener(_onData);
+    ModPrefs.carouselIntervalSec.removeListener(_startTimer);
     super.dispose();
   }
 
@@ -231,6 +238,7 @@ class _ModHomeCarouselState extends State<ModHomeCarousel> {
 
   @override
   Widget build(BuildContext context) {
+    if (!ModPrefs.carouselEnabled.value) return const SizedBox.shrink();
     final items = _items;
     if (items.isEmpty) return const SizedBox.shrink();
     if (_index >= items.length) _index = 0;
@@ -501,7 +509,6 @@ class ModHomeSections extends StatefulWidget {
 }
 
 class _ModHomeSectionsState extends State<ModHomeSections> {
-  String _sourceFilter = '推荐';
 
   @override
   void initState() {
@@ -1248,62 +1255,6 @@ class _ModHomeSectionsState extends State<ModHomeSections> {
     ]);
   }
 
-  // 片源片单: current-source grid with 推荐/设置/夸克/百度 filters.
-  Widget? _sourceShelf() {
-    if (widget.sourceVideos.isEmpty) return null;
-    final filtered = switch (_sourceFilter) {
-      '夸克网盘' => widget.sourceVideos
-          .where((v) => '${v.title}${v.remarks}'.contains('夸克'))
-          .toList(),
-      '百度网盘' => widget.sourceVideos
-          .where((v) => '${v.title}${v.remarks}'.contains('百度'))
-          .toList(),
-      _ => widget.sourceVideos,
-    };
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      _header('片源片单', onAll: widget.onBrowseAll),
-      Row(children: [
-        for (final label in ['推荐', '设置', '夸克网盘', '百度网盘']) ...[
-          Padding(
-            padding: const EdgeInsets.only(right: 10),
-            child: ChoiceChip(
-              label: Text(label),
-              selected: _sourceFilter == label,
-              onSelected: (_) {
-                if (label == '设置') {
-                  widget.onOpenSettings();
-                } else {
-                  setState(() => _sourceFilter = label);
-                }
-              },
-            ),
-          ),
-        ],
-      ]),
-      const SizedBox(height: 16),
-      if (filtered.isEmpty)
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 18),
-          child: Text('当前片源里没有$_sourceFilter内容，换个筛选或换源试试。',
-              style: TextStyle(color: winMuted(context), fontSize: 13)),
-        )
-      else
-        LayoutBuilder(builder: (context, grid) {
-          final columns = (grid.maxWidth / 170).floor().clamp(3, 10);
-          final w = (grid.maxWidth - (columns - 1) * 18) / columns;
-          return Wrap(spacing: 18, runSpacing: 20, children: [
-            for (var i = 0; i < filtered.length; i++)
-              _Entrance(
-                index: i,
-                child: _posterCard(filtered[i],
-                    width: w,
-                    onTap: () => widget.onOpenSourceVideo(filtered[i])),
-              ),
-          ]);
-        }),
-    ]);
-  }
-
   @override
   Widget build(BuildContext context) {
     final sections = <Widget?>[
@@ -1313,11 +1264,181 @@ class _ModHomeSectionsState extends State<ModHomeSections> {
       _categories(),
       _studios(),
       _mosaics(),
-      _sourceShelf(),
     ].whereType<Widget>().toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: sections,
     );
+  }
+}
+
+// Current-site section: the selected source site's own categories +
+// listing grid (replaces the old 片源片单 shelf). Refreshes when the
+// site changes (keyed by siteKey from the shell).
+class ModCurrentSiteSection extends StatefulWidget {
+  final String siteKey;
+  final String siteName;
+  final List<CmsCategory> categories;
+  final List<CmsVideo> initialVideos;
+  final Future<List<CmsVideo>> Function(String categoryId) loadCategory;
+  final ModHomeOpenVideo onOpenVideo;
+  const ModCurrentSiteSection({
+    super.key,
+    required this.siteKey,
+    required this.siteName,
+    required this.categories,
+    required this.initialVideos,
+    required this.loadCategory,
+    required this.onOpenVideo,
+  });
+  @override
+  State<ModCurrentSiteSection> createState() => _ModCurrentSiteSectionState();
+}
+
+class _ModCurrentSiteSectionState extends State<ModCurrentSiteSection> {
+  String _catId = '';
+  List<CmsVideo>? _videos;
+  bool _loading = false;
+  String _error = '';
+
+  List<CmsCategory> get _cats =>
+      widget.categories.where((c) => c.isTopLevel).toList();
+
+  Future<void> _select(String id) async {
+    setState(() {
+      _catId = id;
+      _loading = true;
+      _error = '';
+    });
+    try {
+      final videos = await widget.loadCategory(id);
+      if (!mounted) return;
+      setState(() {
+        _videos = videos;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _error = '加载失败，换个分类或换源试试';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final videos = _videos ?? widget.initialVideos;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Padding(
+        padding: const EdgeInsets.only(top: 30, bottom: 14),
+        child: Row(children: [
+          Text(widget.siteName.isEmpty ? '当前片源' : widget.siteName,
+              style: TextStyle(
+                  color: winInk(context),
+                  fontSize: 21,
+                  fontWeight: FontWeight.w700)),
+          const SizedBox(width: 10),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+            decoration: BoxDecoration(
+              color: winAccent(context).withValues(alpha: .14),
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Text('当前站点',
+                style: TextStyle(
+                    color: winAccent(context),
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600)),
+          ),
+        ]),
+      ),
+      SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(children: [
+          Padding(
+            padding: const EdgeInsets.only(right: 10),
+            child: ChoiceChip(
+              label: const Text('推荐'),
+              selected: _catId.isEmpty,
+              onSelected: (_) => _select(''),
+            ),
+          ),
+          for (final c in _cats)
+            Padding(
+              padding: const EdgeInsets.only(right: 10),
+              child: ChoiceChip(
+                label: Text(c.name),
+                selected: _catId == c.id,
+                onSelected: (_) => _select(c.id),
+              ),
+            ),
+        ]),
+      ),
+      const SizedBox(height: 16),
+      if (_loading)
+        const Padding(
+          padding: EdgeInsets.symmetric(vertical: 32),
+          child: Center(child: CircularProgressIndicator()),
+        )
+      else if (_error.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 18),
+          child: Text(_error,
+              style: TextStyle(color: winMuted(context), fontSize: 13)),
+        )
+      else if (videos.isEmpty)
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 18),
+          child: Text('这个分类暂时没有内容，换个分类试试。',
+              style: TextStyle(color: winMuted(context), fontSize: 13)),
+        )
+      else
+        LayoutBuilder(builder: (context, grid) {
+          final columns = (grid.maxWidth / 170).floor().clamp(3, 10);
+          final w = (grid.maxWidth - (columns - 1) * 18) / columns;
+          return Wrap(spacing: 18, runSpacing: 20, children: [
+            for (var i = 0; i < videos.length; i++)
+              _Entrance(
+                index: i,
+                child: SizedBox(
+                  width: w,
+                  child: _HoverLift(
+                    radius: 16,
+                    onTap: () => widget.onOpenVideo(videos[i]),
+                    child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          AspectRatio(
+                            aspectRatio: 2 / 3,
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(16),
+                              child: _poster(context, videos[i]),
+                            ),
+                          ),
+                          const SizedBox(height: 9),
+                          Text(videos[i].title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                  color: winInk(context),
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w600)),
+                          const SizedBox(height: 3),
+                          Text(
+                              [videos[i].year, videos[i].remarks]
+                                  .where((s) => s.isNotEmpty)
+                                  .join(' · '),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                  color: winMuted(context), fontSize: 11.5)),
+                        ]),
+                  ),
+                ),
+              ),
+          ]);
+        }),
+    ]);
   }
 }

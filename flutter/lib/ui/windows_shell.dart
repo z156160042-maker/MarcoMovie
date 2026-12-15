@@ -350,17 +350,23 @@ extension _WindowsShell on _AdaptiveShellState {
                                   ]);
                               // mod: 多仓/换源 beside the wordmark (phone
                               // home parity), reusing existing pickers.
-                              final sourceButtons = Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    WinButton('多仓',
-                                        icon: CupertinoIcons.archivebox,
-                                        onPressed: _showModDepotDialog),
-                                    WinButton('换源',
-                                        icon: CupertinoIcons
-                                            .arrow_right_arrow_left,
-                                        onPressed: _showModSiteDialog),
-                                  ]);
+                              final sourceButtons =
+                                  ValueListenableBuilder<bool>(
+                                valueListenable: ModPrefs.depotSiteButtons,
+                                builder: (_, show, __) => !show
+                                    ? const SizedBox.shrink()
+                                    : Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          WinButton('多仓',
+                                              icon: CupertinoIcons.archivebox,
+                                              onPressed: _showModDepotDialog),
+                                          WinButton('换源',
+                                              icon: CupertinoIcons
+                                                  .arrow_right_arrow_left,
+                                              onPressed: _showModSiteDialog),
+                                        ]),
+                              );
                               if (navBox.maxWidth < 620) {
                                 return Row(children: [
                                   brand,
@@ -481,7 +487,7 @@ extension _WindowsShell on _AdaptiveShellState {
     final history =
         _privateSessionUnlocked || !widget.storage.showContinueWatching
             ? <WatchHistoryEntry>[]
-            : HistoryDedupe.dedupe(_cachedWatchHistory).take(10).toList();
+            : (ModPrefs.historyDedupe.value ? HistoryDedupe.dedupe(_cachedWatchHistory) : _cachedWatchHistory).take(10).toList();
     final showHero = widget.storage.showHeroBanner;
     // mod home redesign: phone-style carousel + curated shelves. The
     // carousel falls back to live curated trending when the current
@@ -538,6 +544,24 @@ extension _WindowsShell on _AdaptiveShellState {
           },
           onOpenSettings: () => _windowsNavigate('settings'),
           onBrowseAll: () => _windowsNavigate('discover'),
+        ),
+      if (!_privateSessionUnlocked && _activeSite != null)
+        ModCurrentSiteSection(
+          key: ValueKey('site-section-${_activeSite!.key}'),
+          siteKey: _activeSite!.key,
+          siteName: _activeSite!.name,
+          categories: _categories,
+          initialVideos: _homeVideos,
+          loadCategory: (catId) async {
+            final site = _activeSite!;
+            if (catId.isEmpty) {
+              final (_, listing) = await widget.client.fetchHome(site);
+              return listing.videos;
+            }
+            final listing = await widget.client.fetchCategory(site, catId, 1);
+            return listing.videos;
+          },
+          onOpenVideo: (video) => _openVideoDetail(_activeSite!, video),
         )
       else if (_windowsRecommendedVideos.isEmpty)
         Padding(
@@ -1747,7 +1771,7 @@ extension _WindowsShell on _AdaptiveShellState {
     final history =
         _privateSessionUnlocked
             ? <WatchHistoryEntry>[]
-            : HistoryDedupe.dedupe(_cachedWatchHistory); // mod: 按剧去重+海报
+            : (ModPrefs.historyDedupe.value ? HistoryDedupe.dedupe(_cachedWatchHistory) : _cachedWatchHistory); // mod: 按剧去重+海报
     final favorites = segment == 0
         ? widget.storage.getFavorites(forPrivate: _privateSessionUnlocked)
         : const <FavoriteEntry>[];

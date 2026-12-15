@@ -10,6 +10,8 @@ import '../../core/mod/mod_prefs.dart';
 import '../../core/mod/season_episode_parser.dart';
 import '../../core/mod/tmdb_client.dart';
 
+export '../../core/mod/mod_prefs.dart';
+
 /// Top-left player/detail title group: clearlogo (text fallback),
 /// media badge row below. No playback-source row (Android round 2 rule).
 class BadgeTitleGroup extends StatelessWidget {
@@ -417,6 +419,21 @@ class _ModBadgeTitleLoaderState extends State<ModBadgeTitleLoader> {
 
   @override
   Widget build(BuildContext context) {
+    return ValueListenableBuilder<bool>(
+      valueListenable: ModPrefs.badgeTitle,
+      builder: (_, enabled, __) => enabled
+          ? _group()
+          : Text(widget.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 17,
+                  fontWeight: FontWeight.w700)),
+    );
+  }
+
+  Widget _group() {
     return BadgeTitleGroup(
       title: _match?.title.isNotEmpty == true ? _match!.title : widget.title,
       clearLogoUrl: _logo,
@@ -520,13 +537,15 @@ class _ModSkipOverlayState extends State<ModSkipOverlay> {
         title: widget.title, fileName: widget.episodeName);
     // Movies: no skip-or-mark button, no auto-skip (see modIsMovieContent;
     // quality-variant "episodes" on a movie line must not enable it).
-    if (modIsMovieContent(
-      episodeCount: widget.episodeCount,
-      title: widget.title,
-      episodeName: widget.episodeName,
-      durationSec: widget.durationSec,
-      mediaType: match?.mediaType ?? '',
-    )) {
+    if (!ModPrefs.skipEnabled.value ||
+        (ModPrefs.movieNoSkip.value &&
+            modIsMovieContent(
+              episodeCount: widget.episodeCount,
+              title: widget.title,
+              episodeName: widget.episodeName,
+              durationSec: widget.durationSec,
+              mediaType: match?.mediaType ?? '',
+            ))) {
       if (mounted && key == _loadedKey) {
         setState(() {
           _window = null;
@@ -570,8 +589,10 @@ class _ModSkipOverlayState extends State<ModSkipOverlay> {
   @override
   Widget build(BuildContext context) {
     if (!_loaded || _dismissed || _optedOut) return const SizedBox.shrink();
+    if (!ModPrefs.skipEnabled.value) return const SizedBox.shrink();
     // Runtime may arrive after load; re-check movie gate at build time.
-    if (modIsMovieContent(
+    if (ModPrefs.movieNoSkip.value &&
+        modIsMovieContent(
       episodeCount: widget.episodeCount,
       title: widget.title,
       episodeName: widget.episodeName,
@@ -806,6 +827,7 @@ class _ModSettingsSectionState extends State<ModSettingsSection> {
   bool _independent = true;
   bool _minimize = true;
   bool _autoUpdate = false;
+  bool _allWhite = false;
   int _optOuts = 0;
   bool _loaded = false;
   // TMDB 个人 API 与反代 panel
@@ -844,6 +866,8 @@ class _ModSettingsSectionState extends State<ModSettingsSection> {
   }
 
   Future<void> _load() async {
+    await ModPrefs.ensureLoaded();
+    _allWhite = await ModPrefs.allWhiteDanmu();
     final independent = await ModPrefs.independentPlayerWindow();
     final minimize = await ModPrefs.minimizeMainOnPlay();
     final autoUpdate = await ModPrefs.autoUpdateCheck();
@@ -896,6 +920,115 @@ class _ModSettingsSectionState extends State<ModSettingsSection> {
             await ModPrefs.setAutoUpdateCheck(v);
             if (mounted) setState(() => _autoUpdate = v);
           },
+        ),
+        const Divider(),
+        ValueListenableBuilder<bool>(
+          valueListenable: ModPrefs.carouselEnabled,
+          builder: (_, v, __) => SwitchListTile(
+            title: const Text('首页轮播图'),
+            subtitle: const Text('顶部横图轮播（TMDB backdrop 铺满）'),
+            value: v,
+            onChanged: ModPrefs.setCarouselEnabled,
+          ),
+        ),
+        ValueListenableBuilder<int>(
+          valueListenable: ModPrefs.carouselIntervalSec,
+          builder: (_, v, __) => ListTile(
+            title: const Text('轮播自动切换间隔'),
+            subtitle: Text(v <= 0 ? '不自动切换' : '$v 秒'),
+            trailing: DropdownButton<int>(
+              value: v,
+              items: const [
+                DropdownMenuItem(value: 0, child: Text('关闭')),
+                DropdownMenuItem(value: 4, child: Text('4 秒')),
+                DropdownMenuItem(value: 6, child: Text('6 秒')),
+                DropdownMenuItem(value: 10, child: Text('10 秒')),
+              ],
+              onChanged: (nv) {
+                if (nv != null) ModPrefs.setCarouselIntervalSec(nv);
+              },
+            ),
+          ),
+        ),
+        ValueListenableBuilder<bool>(
+          valueListenable: ModPrefs.depotSiteButtons,
+          builder: (_, v, __) => SwitchListTile(
+            title: const Text('首页多仓 / 换源按钮'),
+            subtitle: const Text('标题旁显示多仓与换源入口'),
+            value: v,
+            onChanged: ModPrefs.setDepotSiteButtons,
+          ),
+        ),
+        ValueListenableBuilder<int>(
+          valueListenable: ModPrefs.playerWindowSize,
+          builder: (_, v, __) => ListTile(
+            title: const Text('独立窗口默认尺寸'),
+            trailing: DropdownButton<int>(
+              value: v,
+              items: const [
+                DropdownMenuItem(value: 0, child: Text('1024×576')),
+                DropdownMenuItem(value: 1, child: Text('1280×720')),
+                DropdownMenuItem(value: 2, child: Text('1600×900')),
+              ],
+              onChanged: (nv) {
+                if (nv != null) ModPrefs.setPlayerWindowSize(nv);
+              },
+            ),
+          ),
+        ),
+        ValueListenableBuilder<bool>(
+          valueListenable: ModPrefs.playerSlimLayout,
+          builder: (_, v, __) => SwitchListTile(
+            title: const Text('简洁播放器布局'),
+            subtitle: const Text('开：视频铺满+底部简洁控制行；关：经典右侧工具栏'),
+            value: v,
+            onChanged: ModPrefs.setPlayerSlimLayout,
+          ),
+        ),
+        ValueListenableBuilder<bool>(
+          valueListenable: ModPrefs.skipEnabled,
+          builder: (_, v, __) => SwitchListTile(
+            title: const Text('片头尾跳过 / 标记'),
+            subtitle: const Text('三级识别：社区数据→弹幕估算→一键标记'),
+            value: v,
+            onChanged: ModPrefs.setSkipEnabled,
+          ),
+        ),
+        ValueListenableBuilder<bool>(
+          valueListenable: ModPrefs.movieNoSkip,
+          builder: (_, v, __) => SwitchListTile(
+            title: const Text('电影不跳片头尾'),
+            subtitle: const Text('电影/单集不显示跳过与标记按钮、不自动跳'),
+            value: v,
+            onChanged: ModPrefs.setMovieNoSkip,
+          ),
+        ),
+        ValueListenableBuilder<bool>(
+          valueListenable: ModPrefs.badgeTitle,
+          builder: (_, v, __) => SwitchListTile(
+            title: const Text('徽章标题组'),
+            subtitle: const Text('播放器左上 clearlogo + 媒体徽章'),
+            value: v,
+            onChanged: ModPrefs.setBadgeTitle,
+          ),
+        ),
+        SwitchListTile(
+          title: const Text('全白弹幕'),
+          subtitle: const Text('所有弹幕统一白色（与弹幕设置同步）'),
+          value: _allWhite,
+          onChanged: (v) async {
+            await ModPrefs.setAllWhiteDanmu(v);
+            if (mounted) setState(() => _allWhite = v);
+          },
+        ),
+        ValueListenableBuilder<bool>(
+          valueListenable: ModPrefs.historyDedupe,
+          builder: (_, v, __) => SwitchListTile(
+            title: const Text('历史按剧去重'),
+            subtitle: const Text('同一部剧只显示最新一条历史，海报封面'),
+            value: v,
+            onChanged: ModPrefs.setHistoryDedupe,
+          ),
         ),
         const Divider(),
         SwitchListTile(

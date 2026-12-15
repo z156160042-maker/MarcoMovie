@@ -1346,6 +1346,7 @@ class _PlayerScreenState extends State<PlayerScreen>
     // quality variants as episodes, so use the shared smart gate
     // (no SxxExx + >60min runtime = movie) instead of count alone.
     if (_isWindowsPlayerPlatform &&
+        ModPrefs.movieNoSkip.value &&
         modIsMovieContent(
           episodeCount: _currentLine.episodes.length,
           title: _displayTitle,
@@ -12194,7 +12195,9 @@ class _PlayerScreenState extends State<PlayerScreen>
             _showAudioSubtitleQuickSheet(anchorRect: rect),
       );
     }
-    if (isWindowsDesktopUi && WindowsAppearanceScope.maybeOf(context) != null) {
+    if (isWindowsDesktopUi &&
+        ModPrefs.playerSlimLayout.value &&
+        WindowsAppearanceScope.maybeOf(context) != null) {
       return _buildWindowsChrome(context);
     }
     if (_isMacosPlayerPlatform) {

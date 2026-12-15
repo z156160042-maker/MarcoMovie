@@ -26,6 +26,7 @@ import 'ui/tv/tv_living_room_shell.dart';
 import 'ui/windows_title_bar.dart';
 import 'ui/windows_appearance.dart';
 import 'ui/mod/independent_player_window.dart'; // mod port
+import 'core/mod/mod_prefs.dart'; // mod port
 typedef MarcoAppBootstrapResult = ({StorageService storage, CmsClient client});
 
 bool _isIosAppPlatform() =>
@@ -110,6 +111,7 @@ Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   configureWindowsDataDirOverride(args);
   IndependentPlayerWindow.parentArgs = args; // mod port
+  await ModPrefs.ensureLoaded(); // mod feature toggles
   AppLog.init();
   MarcoLaunchDiagnostics.record('dart_main');
   FlutterError.onError = (FlutterErrorDetails details) {
@@ -163,7 +165,9 @@ Future<void> main(List<String> args) async {
     // Mod: independent player window (child process, player only).
     // Roomy default size so controls never crowd the video.
     try {
-      await windowManager.setSize(const Size(1280, 720));
+      const sizes = [Size(1024, 576), Size(1280, 720), Size(1600, 900)];
+      await windowManager
+          .setSize(sizes[ModPrefs.playerWindowSize.value.clamp(0, 2)]);
       await windowManager.center();
     } catch (_) {}
     runApp(ModPlayerWindowApp(payloadPath: modPlayerPayload));

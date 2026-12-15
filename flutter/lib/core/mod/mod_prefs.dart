@@ -3,6 +3,7 @@
 // All values are user-entered / user-toggled; nothing is bundled.
 import 'dart:io' show Platform;
 
+import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class ModPrefs {
@@ -67,4 +68,60 @@ class ModPrefs {
       (await _p()).getBool(_kMinimizeMain) ?? true;
   static Future<void> setMinimizeMainOnPlay(bool v) async =>
       (await _p()).setBool(_kMinimizeMain, v);
+
+  // ---- Feature toggles (settings ↔ feature, live via notifiers) ----
+  static final carouselEnabled = ValueNotifier<bool>(true);
+  static final carouselIntervalSec = ValueNotifier<int>(6);
+  static final depotSiteButtons = ValueNotifier<bool>(true);
+  static final playerSlimLayout = ValueNotifier<bool>(true);
+  static final movieNoSkip = ValueNotifier<bool>(true);
+  static final skipEnabled = ValueNotifier<bool>(true);
+  static final badgeTitle = ValueNotifier<bool>(true);
+  static final historyDedupe = ValueNotifier<bool>(true);
+  static final playerWindowSize = ValueNotifier<int>(1); // 0=1024x576 1=1280x720 2=1600x900
+  static bool _loaded = false;
+
+  static Future<void> ensureLoaded() async {
+    if (_loaded) return;
+    _loaded = true;
+    final p = await _p();
+    carouselEnabled.value = p.getBool('mod_carousel_enabled') ?? true;
+    carouselIntervalSec.value = p.getInt('mod_carousel_interval') ?? 6;
+    depotSiteButtons.value = p.getBool('mod_depot_site_buttons') ?? true;
+    playerSlimLayout.value = p.getBool('mod_player_slim_layout') ?? true;
+    movieNoSkip.value = p.getBool('mod_movie_no_skip') ?? true;
+    skipEnabled.value = p.getBool('mod_skip_enabled') ?? true;
+    badgeTitle.value = p.getBool('mod_badge_title') ?? true;
+    historyDedupe.value = p.getBool('mod_history_dedupe') ?? true;
+    playerWindowSize.value = p.getInt('mod_player_window_size') ?? 1;
+  }
+
+  static Future<void> _setBool(String k, ValueNotifier<bool> n, bool v) async {
+    n.value = v;
+    await (await _p()).setBool(k, v);
+  }
+
+  static Future<void> setCarouselEnabled(bool v) =>
+      _setBool('mod_carousel_enabled', carouselEnabled, v);
+  static Future<void> setDepotSiteButtons(bool v) =>
+      _setBool('mod_depot_site_buttons', depotSiteButtons, v);
+  static Future<void> setPlayerSlimLayout(bool v) =>
+      _setBool('mod_player_slim_layout', playerSlimLayout, v);
+  static Future<void> setMovieNoSkip(bool v) =>
+      _setBool('mod_movie_no_skip', movieNoSkip, v);
+  static Future<void> setSkipEnabled(bool v) =>
+      _setBool('mod_skip_enabled', skipEnabled, v);
+  static Future<void> setBadgeTitle(bool v) =>
+      _setBool('mod_badge_title', badgeTitle, v);
+  static Future<void> setHistoryDedupe(bool v) =>
+      _setBool('mod_history_dedupe', historyDedupe, v);
+  static Future<void> setCarouselIntervalSec(int v) async {
+    carouselIntervalSec.value = v;
+    await (await _p()).setInt('mod_carousel_interval', v);
+  }
+
+  static Future<void> setPlayerWindowSize(int v) async {
+    playerWindowSize.value = v;
+    await (await _p()).setInt('mod_player_window_size', v);
+  }
 }
