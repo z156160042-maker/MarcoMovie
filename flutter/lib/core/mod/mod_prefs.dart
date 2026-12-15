@@ -14,11 +14,34 @@ class ModPrefs {
 
   static Future<SharedPreferences> _p() => SharedPreferences.getInstance();
 
-  /// User's own TMDB v4 Read Access Token (entered by the user, never bundled).
+  /// User's own TMDB credential: v3 API Key or v4 Read Access Token
+  /// (entered by the user, never bundled; auto-detected by TmdbClient).
   static Future<String> tmdbToken() async =>
       (await _p()).getString(_kTmdbToken)?.trim() ?? '';
   static Future<void> setTmdbToken(String v) async =>
       (await _p()).setString(_kTmdbToken, v.trim());
+  static Future<void> clearTmdbToken() async =>
+      (await _p()).remove(_kTmdbToken);
+
+  static const _kTmdbEnabled = 'mod_tmdb_enabled';
+  static const _kTmdbApiBase = 'mod_tmdb_api_base';
+  static const _kTmdbImageBase = 'mod_tmdb_image_base';
+
+  static Future<bool> tmdbEnabled() async =>
+      (await _p()).getBool(_kTmdbEnabled) ?? true;
+  static Future<void> setTmdbEnabled(bool v) async =>
+      (await _p()).setBool(_kTmdbEnabled, v);
+
+  /// Optional reverse-proxy bases, e.g. https://api.tmdb.org/3 and
+  /// https://image.tmdb.org/t/p. Empty = direct TMDB hosts.
+  static Future<String> tmdbApiBase() async =>
+      (await _p()).getString(_kTmdbApiBase)?.trim() ?? '';
+  static Future<void> setTmdbApiBase(String v) async =>
+      (await _p()).setString(_kTmdbApiBase, v.trim());
+  static Future<String> tmdbImageBase() async =>
+      (await _p()).getString(_kTmdbImageBase)?.trim() ?? '';
+  static Future<void> setTmdbImageBase(String v) async =>
+      (await _p()).setString(_kTmdbImageBase, v.trim());
 
   static Future<bool> allWhiteDanmu() async =>
       (await _p()).getBool(_kAllWhiteDanmu) ?? false;

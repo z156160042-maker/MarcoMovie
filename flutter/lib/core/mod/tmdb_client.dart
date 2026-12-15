@@ -9,7 +9,7 @@ import 'dart:io';
 import 'mod_prefs.dart';
 
 /// Why a TMDB request failed, so the UI can say so instead of spinning.
-enum TmdbError { none, noToken, unauthorized, network, http }
+enum TmdbError { none, disabled, noToken, unauthorized, network, http }
 
 class TmdbSearchResult {
   final List<TmdbSearchHit> hits;
@@ -20,6 +20,8 @@ class TmdbSearchResult {
   /// User-facing explanation ('' when there are hits to show).
   String get message {
     switch (error) {
+      case TmdbError.disabled:
+        return 'TMDB 已在设置中关闭，打开「TMDB 个人 API 与反代」的使用开关后再试。';
       case TmdbError.noToken:
         return '尚未配置 TMDB Read Access Token，请点下方「配置 Token」填入你自己的 Token。';
       case TmdbError.unauthorized:
@@ -77,8 +79,30 @@ class TmdbSeason {
 }
 
 class TmdbClient {
-  static const _base = 'https://api.themoviedb.org/3';
-  static const _img = 'https://image.tmdb.org/t/p';
+  static const _defaultBase = 'https://api.themoviedb.org/3';
+  static const _defaultImg = 'https://image.tmdb.org/t/p';
+
+  // Resolved from ModPrefs on every request (proxy bases user-filled);
+  // _imgBase is cached synchronously for image-URL building after the
+  // first request of a call chain has loaded config.
+  static String _imgBase = _defaultImg;
+
+  static void clearCache() => _cache.clear();
+
+  /// Normalize a user-filled proxy base: add scheme, strip trailing
+  /// slash, append the default path when only a domain was given.
+  static String _normalizeBase(String raw, String fallback, String suffix) {
+    var v = raw.trim();
+    if (v.isEmpty) return fallback;
+    if (!v.contains('://')) v = 'https://$v';
+    while (v.endsWith('/')) {
+      v = v.substring(0, v.length - 1);
+    }
+    final uri = Uri.tryParse(v);
+    if (uri == null || uri.host.isEmpty) return fallback;
+    if (uri.path.isEmpty) v = '$v$suffix';
+    return v;
+  }
   static final HttpClient _http = HttpClient()
     ..connectionTimeout = const Duration(seconds: 8);
 
@@ -89,13 +113,13 @@ class TmdbClient {
   static final Map<String, (DateTime, Object?)> _cache = {};
 
   static String _poster(String? path) =>
-      (path == null || path.isEmpty) ? '' : '$_img/w500$path';
+      (path == null || path.isEmpty) ? '' : '$_imgBase/w500$path';
   static String _backdrop(String? path) =>
-      (path == null || path.isEmpty) ? '' : '$_img/w1280$path';
+      (path == null || path.isEmpty) ? '' : '$_imgBase/w1280$path';
   static String _still(String? path) =>
-      (path == null || path.isEmpty) ? '' : '$_img/w780$path';
+      (path == null || path.isEmpty) ? '' : '$_imgBase/w780$path';
   static String _logo(String? path) =>
-      (path == null || path.isEmpty) ? '' : '$_img/w500$path';
+      (path == null || path.isEmpty) ? '' : '$_imgBase/w500$path';
 
   static Future<Map<String, dynamic>?> _get(String pathAndQuery) async =>
       (await _getResult(pathAndQuery)).$1;
@@ -103,15 +127,24 @@ class TmdbClient {
   /// Returns (json, error, httpStatus). Never hangs past _requestTimeout.
   static Future<(Map<String, dynamic>?, TmdbError, int)> _getResult(
       String pathAndQuery) async {
+    if (!await ModPrefs.tmdbEnabled()) {
+      return (null, TmdbError.disabled, 0);
+    }
     final token = await ModPrefs.tmdbToken();
     if (token.isEmpty) return (null, TmdbError.noToken, 0);
-    final cached = _cache[pathAndQuery];
+    _imgBase = _normalizeBase(
+        await ModPrefs.tmdbImageBase(), _defaultImg, '/t/p');
+    final base =
+        _normalizeBase(await ModPrefs.tmdbApiBase(), _defaultBase, '/3');
+    final cacheKey = '$base$pathAndQuery';
+    final cached = _cache[cacheKey];
     if (cached != null &&
         DateTime.now().difference(cached.$1) < const Duration(hours: 1)) {
       return (cached.$2 as Map<String, dynamic>?, TmdbError.none, 200);
     }
     try {
-      return await _fetch(pathAndQuery, token).timeout(_requestTimeout);
+      return await _fetch(base, pathAndQuery, token, cacheKey)
+          .timeout(_requestTimeout);
     } on TimeoutException {
       return (null, TmdbError.network, 0);
     } on SocketException {
@@ -123,10 +156,22 @@ class TmdbClient {
     }
   }
 
+  /// v4 Read Access Token is a JWT (long, dotted); v3 API Key is a
+  /// 32-char hex string sent as ?api_key=.
+  static bool _isV4Token(String credential) =>
+      credential.contains('.') || credential.length > 40;
+
   static Future<(Map<String, dynamic>?, TmdbError, int)> _fetch(
-      String pathAndQuery, String token) async {
-    final req = await _http.getUrl(Uri.parse('$_base$pathAndQuery'));
-    req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+      String base, String pathAndQuery, String token, String cacheKey) async {
+    var url = '$base$pathAndQuery';
+    if (!_isV4Token(token)) {
+      url += '${pathAndQuery.contains('?') ? '&' : '?'}'
+          'api_key=${Uri.encodeQueryComponent(token)}';
+    }
+    final req = await _http.getUrl(Uri.parse(url));
+    if (_isV4Token(token)) {
+      req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+    }
     req.headers.set(HttpHeaders.acceptHeader, 'application/json');
     final resp = await req.close();
     if (resp.statusCode != 200) {
@@ -139,12 +184,21 @@ class TmdbClient {
     final body = await resp.transform(utf8.decoder).join();
     final decoded = jsonDecode(body);
     final map = decoded is Map<String, dynamic> ? decoded : null;
-    _cache[pathAndQuery] = (DateTime.now(), map);
+    _cache[cacheKey] = (DateTime.now(), map);
     return (map, TmdbError.none, 200);
   }
 
   static Future<bool> get isConfigured async =>
+      await ModPrefs.tmdbEnabled() &&
       (await ModPrefs.tmdbToken()).isNotEmpty;
+
+  /// Settings-panel test button: returns a user-facing result line.
+  static Future<String> testConnection() async {
+    clearCache();
+    final (_, error, status) = await _getResult('/configuration');
+    if (error == TmdbError.none) return '连接成功，TMDB 配置可用。';
+    return TmdbSearchResult(const [], error, status).message;
+  }
 
   static Future<List<TmdbSearchHit>> search(String query) async =>
       (await searchWithStatus(query)).hits;

@@ -756,6 +756,34 @@ class _ModSettingsSectionState extends State<ModSettingsSection> {
   bool _autoUpdate = false;
   int _optOuts = 0;
   bool _loaded = false;
+  // TMDB 个人 API 与反代 panel
+  bool _tmdbEnabled = true;
+  bool _tmdbHasKey = false;
+  bool _tmdbTesting = false;
+  String _tmdbStatus = '';
+  final _tmdbKeyController = TextEditingController();
+  final _tmdbApiBaseController = TextEditingController();
+  final _tmdbImageBaseController = TextEditingController();
+
+  @override
+  void dispose() {
+    _tmdbKeyController.dispose();
+    _tmdbApiBaseController.dispose();
+    _tmdbImageBaseController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _saveTmdb() async {
+    await ModPrefs.setTmdbEnabled(_tmdbEnabled);
+    if (_tmdbKeyController.text.trim().isNotEmpty) {
+      await ModPrefs.setTmdbToken(_tmdbKeyController.text);
+      _tmdbKeyController.clear();
+      _tmdbHasKey = true;
+    }
+    await ModPrefs.setTmdbApiBase(_tmdbApiBaseController.text);
+    await ModPrefs.setTmdbImageBase(_tmdbImageBaseController.text);
+    TmdbClient.clearCache();
+  }
 
   @override
   void initState() {
@@ -768,12 +796,18 @@ class _ModSettingsSectionState extends State<ModSettingsSection> {
     final minimize = await ModPrefs.minimizeMainOnPlay();
     final autoUpdate = await ModPrefs.autoUpdateCheck();
     final optOuts = await IntroSkipStore.optOutCount();
+    final tmdbEnabled = await ModPrefs.tmdbEnabled();
+    final tmdbHasKey = (await ModPrefs.tmdbToken()).isNotEmpty;
+    _tmdbApiBaseController.text = await ModPrefs.tmdbApiBase();
+    _tmdbImageBaseController.text = await ModPrefs.tmdbImageBase();
     if (!mounted) return;
     setState(() {
       _independent = independent;
       _minimize = minimize;
       _autoUpdate = autoUpdate;
       _optOuts = optOuts;
+      _tmdbEnabled = tmdbEnabled;
+      _tmdbHasKey = tmdbHasKey;
       _loaded = true;
     });
   }
@@ -811,6 +845,107 @@ class _ModSettingsSectionState extends State<ModSettingsSection> {
             if (mounted) setState(() => _autoUpdate = v);
           },
         ),
+        const Divider(),
+        SwitchListTile(
+          title: const Text('TMDB 个人 API 与反代'),
+          subtitle: const Text('使用开关：手动匹配、集详情、海报与 Logo 走此配置'),
+          value: _tmdbEnabled,
+          onChanged: (v) async {
+            setState(() => _tmdbEnabled = v);
+            await _saveTmdb();
+          },
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextField(
+                controller: _tmdbKeyController,
+                obscureText: true,
+                decoration: InputDecoration(
+                  labelText: 'API Key 或 Read Access Token',
+                  hintText: _tmdbHasKey
+                      ? '已保存，留空保留；填新值则覆盖'
+                      : '填入你自己的 v3 API Key 或 v4 Token（自动识别）',
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _tmdbApiBaseController,
+                decoration: const InputDecoration(
+                  labelText: 'TMDB API 反代域名（选填）',
+                  hintText: '如 https://api.tmdb.org/3，留空直连 api.themoviedb.org',
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _tmdbImageBaseController,
+                decoration: const InputDecoration(
+                  labelText: '图片反代域名（选填）',
+                  hintText: '如 https://image.tmdb.org/t/p，留空直连 image.tmdb.org',
+                ),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  FilledButton(
+                    onPressed: () async {
+                      await _saveTmdb();
+                      if (mounted) {
+                        setState(() => _tmdbStatus = '已保存。');
+                      }
+                    },
+                    child: const Text('保存'),
+                  ),
+                  const SizedBox(width: 12),
+                  OutlinedButton(
+                    onPressed: _tmdbTesting
+                        ? null
+                        : () async {
+                            setState(() {
+                              _tmdbTesting = true;
+                              _tmdbStatus = '测试中…（最多等待 10 秒）';
+                            });
+                            await _saveTmdb();
+                            final result =
+                                await TmdbClient.testConnection();
+                            if (mounted) {
+                              setState(() {
+                                _tmdbTesting = false;
+                                _tmdbStatus = result;
+                              });
+                            }
+                          },
+                    child: const Text('测试连接'),
+                  ),
+                  const SizedBox(width: 12),
+                  TextButton(
+                    onPressed: !_tmdbHasKey
+                        ? null
+                        : () async {
+                            await ModPrefs.clearTmdbToken();
+                            TmdbClient.clearCache();
+                            if (mounted) {
+                              setState(() {
+                                _tmdbHasKey = false;
+                                _tmdbStatus = '已移除保存的密钥。';
+                              });
+                            }
+                          },
+                    child: const Text('移除已保存密钥'),
+                  ),
+                ],
+              ),
+              if (_tmdbStatus.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8, bottom: 8),
+                  child: Text(_tmdbStatus),
+                ),
+            ],
+          ),
+        ),
+        const Divider(),
         ListTile(
           title: const Text('恢复已关闭剧集的片头提示'),
           subtitle: Text('已关闭 $_optOuts 部剧'),
