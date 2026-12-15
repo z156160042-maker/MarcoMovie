@@ -732,6 +732,16 @@ class _DesktopPlayerHudState extends State<DesktopPlayerHud> {
                               highlighted: widget.danmuEnabled,
                               key: const Key('desktop-danmu-toggle-button'),
                             ),
+                          // Mod: direct danmu settings entry next to the
+                          // toggle (like the mobile player), no deep menu.
+                          if (visibility.showDanmu &&
+                              widget.onDanmuSettingsTap != null)
+                            barButton(
+                              '弹幕设置',
+                              CupertinoIcons.slider_horizontal_3,
+                              widget.onDanmuSettingsTap!,
+                              key: const Key('desktop-danmu-settings-button'),
+                            ),
                           if (visibility.showSubtitles)
                             barButton(
                               '字幕',
