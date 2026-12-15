@@ -1,0 +1,76 @@
+name: Build Windows Mod (x64)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-windows:
+    name: Build Windows Desktop (x64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.22.3"
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: "stable"
+          flutter-version: "3.38.9"
+      - name: Validate Windows installer script before building the application
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          python scripts/test_windows_installer.py --compiler "$iscc"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Generate platform runner & build Windows release
+        working-directory: flutter
+        run: |
+          python prepare_platform.py
+          flutter config --enable-windows-desktop
+          flutter create --platforms=windows --project-name=marco_movie .
+          python prepare_platform.py
+          flutter pub get
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          cmake -S packages/quickjs_engine/native -B packages/quickjs_engine/native/build -A x64
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          cmake --build packages/quickjs_engine/native/build --config Release --parallel 4
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          flutter test
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $editions = Get-Content edition-versions.json -Raw | ConvertFrom-Json
+          $version = $editions.windows.versionName
+          $buildNum = $editions.windows.buildNumber
+          flutter build windows --release --build-name="$version" --build-number="$buildNum"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $releaseDir = "build/windows/x64/runner/Release"
+          $env:MARCOMOVIE_TEST_MPV = "$PWD/$releaseDir/libmpv-2.dll"
+          flutter test test/native_cloud_playback_test.dart test/challenger_empirical_m2_test.dart test/player_stream_cleanup_test.dart
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Remove-Item Env:MARCOMOVIE_TEST_MPV
+          python ../scripts/prepare_catpaw_runtime.py --platform windows --destination "$releaseDir/data/node"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          python ../scripts/prepare_windows_python_runtime.py --destination "$releaseDir/data/python" --verify
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          foreach ($dll in @("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll", "concrt140.dll")) {
+            $sysDll = Join-Path $env:SystemRoot "System32\$dll"
+            if (Test-Path $sysDll) {
+              Copy-Item $sysDll -Destination $releaseDir -Force
+            }
+          }
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $zipName = "MarcoMovie-$version-windows-x64.zip"
+          Copy-Item "windows/runner/resources/app_icon.ico" "$releaseDir/MarcoMovie-$version.ico" -Force
+          Compress-Archive -Path "$releaseDir/*" -DestinationPath "dist/$zipName" -Force
+          $hash = (Get-FileHash "dist/$zipName" -Algorithm SHA256).Hash.ToLower()
+          [System.IO.File]::WriteAllText("$PWD/dist/$zipName.sha256", "$hash  $zipName`n", [System.Text.Encoding]::ASCII)
+          python ../scripts/platform_package_names.py --folder dist --platform windows --version "$version"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MarcoMovie-Windows-x64
+          path: |
+            flutter/dist/*.exe
+            flutter/dist/*.zip
+            flutter/dist/*.sha256
