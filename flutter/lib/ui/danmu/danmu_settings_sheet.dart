@@ -764,17 +764,17 @@ class _DanmuSettingsSheetState extends State<DanmuSettingsSheet> {
             onChangeEnd: (v) =>
                 _update(_settings.copyWith(opacity: v), persist: true),
           ),
-          _sectionTitle('显示区域'),
-          Wrap(
-            spacing: 8,
-            children: DanmuSettings.areaOptions.map((opt) {
-              final selected = (_settings.displayArea - opt).abs() < 0.01;
-              return ChoiceChip(
-                label: Text('${(opt * 100).round()}%'),
-                selected: selected,
-                onSelected: (_) => _update(_settings.copyWith(displayArea: opt)),
-              );
-            }).toList(),
+          _sectionTitle('显示行数：${_settings.maxRows} 行'),
+          Slider(
+            value: _settings.maxRows.toDouble(),
+            min: 1,
+            max: 10,
+            divisions: 9,
+            label: '${_settings.maxRows} 行',
+            onChanged: (v) => _update(
+                _settings.copyWith(maxRows: v.round()), persist: false),
+            onChangeEnd: (v) =>
+                _update(_settings.copyWith(maxRows: v.round()), persist: true),
           ),
           const SizedBox(height: 12),
           _sectionTitle('字号：${_settings.fontSize.round()} lp'),
@@ -788,18 +788,18 @@ class _DanmuSettingsSheetState extends State<DanmuSettingsSheet> {
             onChangeEnd: (v) =>
                 _update(_settings.copyWith(fontSize: v), persist: true),
           ),
-          _sectionTitle('滚动速度'),
-          Wrap(
-            spacing: 8,
-            children: DanmuSettings.speedOptions.map((opt) {
-              final selected = (_settings.speedMultiplier - opt).abs() < 0.01;
-              return ChoiceChip(
-                label: Text('${opt}x'),
-                selected: selected,
-                onSelected: (_) =>
-                    _update(_settings.copyWith(speedMultiplier: opt)),
-              );
-            }).toList(),
+          _sectionTitle(
+              '移动速度：${_settings.speedMultiplier.toStringAsFixed(2)}x'),
+          Slider(
+            value: _settings.speedMultiplier.clamp(0.5, 2.0),
+            min: 0.5,
+            max: 2.0,
+            divisions: 30,
+            label: '${_settings.speedMultiplier.toStringAsFixed(2)}x',
+            onChanged: (v) => _update(
+                _settings.copyWith(speedMultiplier: v), persist: false),
+            onChangeEnd: (v) => _update(
+                _settings.copyWith(speedMultiplier: v), persist: true),
           ),
           const SizedBox(height: 12),
           _sectionTitle(

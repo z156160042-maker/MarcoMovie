@@ -154,7 +154,7 @@ class DanmuActiveEntry {
 
 /// Collision-free linear kinematics danmu lane allocator (`>= 24px` right-entry & tail-exit gap).
 class DanmuLayoutEngine {
-  static const int minRows = 2;
+  static const int minRows = 1; // mod rows 1-10
   static const int maxSupportedLanes = 24;
   static const double clearancePx = 24.0;
   static const double lineHeightFactor = 1.42;
@@ -210,7 +210,7 @@ class DanmuLayoutEngine {
   }
 
   static int computeScrollDurationMs(double speedMultiplier) {
-    final mult = speedMultiplier.clamp(0.5, 2.0);
+    final mult = speedMultiplier.clamp(0.5, 2.0) * 0.7; // mod: 1.0x = old 0.7x speed
     return math.max(2500, (baseScrollDurationMs / mult).round());
   }
 
@@ -467,7 +467,7 @@ class DanmuLayerPainter extends CustomPainter {
       fontSize: effectiveFontSize,
       topInset: topInset,
       bottomSafeInset: bottomSafeInset,
-      area: settings.displayArea,
+      area: 1.0, // mod: row count governs display area
       rowCap: settings.maxRows,
       maxOnScreenItems: maxOnScreenItems,
       scrollDurationMs: scrollDurationMs,

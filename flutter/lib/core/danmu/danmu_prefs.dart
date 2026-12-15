@@ -36,7 +36,7 @@ class DanmuSettings {
   final Set<String>? authorizedCredentialOrigins;
 
   const DanmuSettings({
-    this.enabled = false,
+    this.enabled = true, // mod: auto-match danmaku by default, remember last toggle
     this.serverUrls = DandanplayProvider.defaultServerUrls,
     this.appId = '',
     this.appSecret = '',
@@ -49,7 +49,7 @@ class DanmuSettings {
     this.showTop = true,
     this.showBottom = true,
     this.allWhite = false,
-    this.maxRows = 14,
+    this.maxRows = 3, // mod: display rows (1-10), phone-style
     this.blockRules = const <String>[],
     this.authorizedCredentialOrigins,
   });
@@ -130,25 +130,15 @@ class DanmuSettings {
 
   static double clampFontSize(double lp) => lp.clamp(14.0, 32.0).roundToDouble();
 
-  static double snapSpeed(double value) {
-    var best = speedOptions[1];
-    var bestDiff = double.infinity;
-    for (final opt in speedOptions) {
-      final d = (opt - value).abs();
-      if (d < bestDiff) {
-        bestDiff = d;
-        best = opt;
-      }
-    }
-    return best;
-  }
+  static double snapSpeed(double value) =>
+      (value.clamp(0.5, 2.0) * 20).round() / 20.0; // mod free slider
 
   static int clampTimeOffsetMs(int offsetMs) {
     final c = offsetMs.clamp(-30000, 30000);
     return (c / 500.0).round() * 500;
   }
 
-  static int clampMaxRows(int rows) => rows.clamp(2, 14);
+  static int clampMaxRows(int rows) => rows.clamp(1, 10); // mod rows
 
   static List<String> sanitizeBlockRules(Iterable<String> rawRules) {
     final out = <String>[];
@@ -578,7 +568,7 @@ class DanmuPrefs {
     final authorized = readAuthorizedCredentialOriginsSync(sp);
     _syncUnauthorizedOriginsRegistry(sp);
     return DanmuSettings(
-      enabled: sp.getBool(keyEnabled) ?? false,
+      enabled: sp.getBool(keyEnabled) ?? true, // mod default on
       serverUrls:
           sp.getString(keyServerUrls) ?? DandanplayProvider.defaultServerUrls,
       appId: sp.getString(keyAppId) ?? '',
@@ -597,7 +587,7 @@ class DanmuPrefs {
       showTop: sp.getBool(keyShowTop) ?? true,
       showBottom: sp.getBool(keyShowBottom) ?? true,
       allWhite: sp.getBool(keyAllWhite) ?? false,
-      maxRows: DanmuSettings.clampMaxRows(sp.getInt(keyMaxRows) ?? 14),
+      maxRows: DanmuSettings.clampMaxRows(sp.getInt('mod_danmu_rows_v2') ?? 3), // mod rows, migrate to 3
       blockRules: DanmuSettings.sanitizeBlockRules(
         sp.getStringList(keyBlockRules) ?? const <String>[],
       ),
@@ -637,6 +627,7 @@ class DanmuPrefs {
     await sp.setBool(keyShowBottom, settings.showBottom);
     await sp.setBool(keyAllWhite, settings.allWhite);
     await sp.setInt(keyMaxRows, DanmuSettings.clampMaxRows(settings.maxRows));
+    await sp.setInt('mod_danmu_rows_v2', DanmuSettings.clampMaxRows(settings.maxRows));
     await sp.setStringList(
       keyBlockRules,
       DanmuSettings.sanitizeBlockRules(settings.blockRules),
