@@ -4675,7 +4675,7 @@ class _PlayerScreenState extends State<PlayerScreen>
   }
 
   // mod: surface the real upstream cause instead of a generic failure.
-  String _classifiedPlaybackError(Object error) {
+  String _classifiedPlaybackError(Object? error) {
     final status = _cloudMedia.current?.lastUpstreamStatus ?? 0;
     if (status == 401 || status == 403) {
       return '网盘拒绝了请求（$status），可能是登录失效或直链过期，请点网盘扫码配置重新登录后重试';
@@ -14206,7 +14206,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                           autoAppliedCurrentTime && tempSec == defaultSec
                               ? '已优先默认设为当前时间 $formatted · 仅对《${_activeVideo.title}》独立生效'
                               : '独立记录 · 仅对《${_activeVideo.title}》生效，不影响其他影片',
-                          style: const TextStyle(
+                          style: TextStyle(
                             color: ink,
                             fontSize: 12,
                             fontWeight: FontWeight.w600,
