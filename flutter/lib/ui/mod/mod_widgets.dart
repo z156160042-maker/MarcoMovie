@@ -152,6 +152,7 @@ Future<ManualMatch?> showManualTmdbMatchDialog(
   var hits = <TmdbSearchHit>[];
   var loading = false;
   var configured = true;
+  var statusText = '';
 
   return showDialog<ManualMatch>(
     context: context,
@@ -159,11 +160,14 @@ Future<ManualMatch?> showManualTmdbMatchDialog(
       return StatefulBuilder(
         builder: (context, setState) {
           Future<void> runSearch() async {
-            setState(() => loading = true);
+            setState(() {
+              loading = true;
+              statusText = '';
+            });
             configured = await TmdbClient.isConfigured;
-            hits = configured
-                ? await TmdbClient.search(controller.text)
-                : const [];
+            final result = await TmdbClient.searchWithStatus(controller.text);
+            hits = result.hits;
+            statusText = result.message;
             if (context.mounted) setState(() => loading = false);
           }
 
@@ -191,10 +195,18 @@ Future<ManualMatch?> showManualTmdbMatchDialog(
                     ],
                   ),
                   const SizedBox(height: 12),
-                  if (!configured)
-                    const Text('尚未配置 TMDB Read Access Token，'
-                        '请先在设置中填入你自己的 Token。'),
-                  if (loading) const LinearProgressIndicator(),
+                  if (loading) ...[
+                    const LinearProgressIndicator(),
+                    const SizedBox(height: 8),
+                    const Text('搜索中…（最多等待 10 秒）'),
+                  ],
+                  if (!loading && statusText.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: Text(statusText,
+                          style: TextStyle(
+                              color: Theme.of(context).colorScheme.error)),
+                    ),
                   Flexible(
                     child: ListView.builder(
                       shrinkWrap: true,

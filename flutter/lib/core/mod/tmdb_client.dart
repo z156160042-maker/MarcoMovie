@@ -3,9 +3,38 @@
 // Access Token. Strict season rule (Android round 21): episode details
 // come from the requested season only; if that season has no usable data
 // we return empty rather than substituting another season's details.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'mod_prefs.dart';
+
+/// Why a TMDB request failed, so the UI can say so instead of spinning.
+enum TmdbError { none, noToken, unauthorized, network, http }
+
+class TmdbSearchResult {
+  final List<TmdbSearchHit> hits;
+  final TmdbError error;
+  final int httpStatus;
+  const TmdbSearchResult(this.hits, this.error, [this.httpStatus = 0]);
+
+  /// User-facing explanation ('' when there are hits to show).
+  String get message {
+    switch (error) {
+      case TmdbError.noToken:
+        return '尚未配置 TMDB Read Access Token，请点下方「配置 Token」填入你自己的 Token。';
+      case TmdbError.unauthorized:
+        return 'Token 无效（TMDB 返回 $httpStatus），请检查填的是 v4 Read Access Token 且没有多余空格。';
+      case TmdbError.network:
+        return '连不上 TMDB（超时或网络错误）。TMDB 接口直连可能被墙，'
+            '请检查网络/代理：代理软件需开启系统代理或 TUN 模式，'
+            '仅浏览器能打开不代表本程序能连。';
+      case TmdbError.http:
+        return 'TMDB 返回错误（HTTP $httpStatus），稍后重试。';
+      case TmdbError.none:
+        return hits.isEmpty ? '没有搜到结果，换个剧名（或加年份/英文名）试试。' : '';
+    }
+  }
+}
 
 class TmdbSearchHit {
   final int id;
@@ -51,7 +80,10 @@ class TmdbClient {
   static const _base = 'https://api.themoviedb.org/3';
   static const _img = 'https://image.tmdb.org/t/p';
   static final HttpClient _http = HttpClient()
-    ..connectionTimeout = const Duration(seconds: 12);
+    ..connectionTimeout = const Duration(seconds: 8);
+
+  /// Hard cap per request so the UI never spins forever.
+  static const _requestTimeout = Duration(seconds: 10);
 
   // 1h in-memory cache (zh-CN contributor lag: empty results must not stick).
   static final Map<String, (DateTime, Object?)> _cache = {};
@@ -65,42 +97,70 @@ class TmdbClient {
   static String _logo(String? path) =>
       (path == null || path.isEmpty) ? '' : '$_img/w500$path';
 
-  static Future<Map<String, dynamic>?> _get(String pathAndQuery) async {
+  static Future<Map<String, dynamic>?> _get(String pathAndQuery) async =>
+      (await _getResult(pathAndQuery)).$1;
+
+  /// Returns (json, error, httpStatus). Never hangs past _requestTimeout.
+  static Future<(Map<String, dynamic>?, TmdbError, int)> _getResult(
+      String pathAndQuery) async {
     final token = await ModPrefs.tmdbToken();
-    if (token.isEmpty) return null;
+    if (token.isEmpty) return (null, TmdbError.noToken, 0);
     final cached = _cache[pathAndQuery];
     if (cached != null &&
         DateTime.now().difference(cached.$1) < const Duration(hours: 1)) {
-      return cached.$2 as Map<String, dynamic>?;
+      return (cached.$2 as Map<String, dynamic>?, TmdbError.none, 200);
     }
     try {
-      final req = await _http.getUrl(Uri.parse('$_base$pathAndQuery'));
-      req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
-      req.headers.set(HttpHeaders.acceptHeader, 'application/json');
-      final resp = await req.close().timeout(const Duration(seconds: 20));
-      if (resp.statusCode != 200) {
-        await resp.drain<void>();
-        return null;
-      }
-      final body = await resp.transform(utf8.decoder).join();
-      final decoded = jsonDecode(body);
-      final map = decoded is Map<String, dynamic> ? decoded : null;
-      _cache[pathAndQuery] = (DateTime.now(), map);
-      return map;
+      return await _fetch(pathAndQuery, token).timeout(_requestTimeout);
+    } on TimeoutException {
+      return (null, TmdbError.network, 0);
+    } on SocketException {
+      return (null, TmdbError.network, 0);
+    } on HandshakeException {
+      return (null, TmdbError.network, 0);
     } catch (_) {
-      return null;
+      return (null, TmdbError.network, 0);
     }
+  }
+
+  static Future<(Map<String, dynamic>?, TmdbError, int)> _fetch(
+      String pathAndQuery, String token) async {
+    final req = await _http.getUrl(Uri.parse('$_base$pathAndQuery'));
+    req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+    req.headers.set(HttpHeaders.acceptHeader, 'application/json');
+    final resp = await req.close();
+    if (resp.statusCode != 200) {
+      await resp.drain<void>();
+      final err = (resp.statusCode == 401 || resp.statusCode == 403)
+          ? TmdbError.unauthorized
+          : TmdbError.http;
+      return (null, err, resp.statusCode);
+    }
+    final body = await resp.transform(utf8.decoder).join();
+    final decoded = jsonDecode(body);
+    final map = decoded is Map<String, dynamic> ? decoded : null;
+    _cache[pathAndQuery] = (DateTime.now(), map);
+    return (map, TmdbError.none, 200);
   }
 
   static Future<bool> get isConfigured async =>
       (await ModPrefs.tmdbToken()).isNotEmpty;
 
-  static Future<List<TmdbSearchHit>> search(String query) async {
+  static Future<List<TmdbSearchHit>> search(String query) async =>
+      (await searchWithStatus(query)).hits;
+
+  static Future<TmdbSearchResult> searchWithStatus(String query) async {
     final q = Uri.encodeQueryComponent(query.trim());
-    if (q.isEmpty) return const [];
-    final json = await _get('/search/multi?query=$q&language=zh-CN');
+    if (q.isEmpty) return const TmdbSearchResult([], TmdbError.none);
+    final (json, error, status) =
+        await _getResult('/search/multi?query=$q&language=zh-CN');
+    if (error != TmdbError.none) {
+      return TmdbSearchResult(const [], error, status);
+    }
     final results = json?['results'];
-    if (results is! List) return const [];
+    if (results is! List) {
+      return const TmdbSearchResult([], TmdbError.none);
+    }
     final hits = <TmdbSearchHit>[];
     for (final r in results) {
       if (r is! Map) continue;
@@ -118,7 +178,8 @@ class TmdbClient {
         voteAverage: (r['vote_average'] as num?)?.toDouble() ?? 0,
       ));
     }
-    return hits.where((h) => h.id > 0).toList();
+    return TmdbSearchResult(
+        hits.where((h) => h.id > 0).toList(), TmdbError.none);
   }
 
   /// Number of seasons the entry actually has (0 when unknown).
