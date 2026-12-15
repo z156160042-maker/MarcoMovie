@@ -3766,6 +3766,30 @@ class CmsClient {
         sourceOrigin: _sourceCredentialOrigin(site),
       );
     }
+    // Mod fix: personal netdisk library episodes resolve to a direct
+    // link via the built-in netdisk client/proxy. They never need
+    // playUrl/parses parser config, and must not be gated by the
+    // current site being the library site (aggregated detail pages
+    // may carry the episode under another site).
+    if (PersonalCloudLibrary.isPlayableScheme(episode.url)) {
+      var libSite = site;
+      if (!PersonalCloudLibrary.isSupportedSite(libSite)) {
+        final storage = await StorageService.init();
+        final candidates = (storage.loadSavedConfig()?.sites ?? const <CmsSite>[])
+            .where(PersonalCloudLibrary.isSupportedSite)
+            .toList();
+        if (candidates.isEmpty) {
+          throw const FormatException('未找到已配置的网盘库，请先在网盘面板登录并添加网盘库');
+        }
+        libSite = candidates.first;
+      }
+      final lib = await _openPersonalCloudLibrary(libSite);
+      try {
+        return await lib.resolve(episode);
+      } finally {
+        lib.close();
+      }
+    }
     if (WoggSource.supports(site)) {
       throw const FormatException('请刷新详情以读取原始网盘线路，旧缓存不能用于此源');
     }

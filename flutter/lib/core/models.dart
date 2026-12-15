@@ -1009,6 +1009,10 @@ class CmsEpisode {
       isScriptEpisode ||
       isGatewayEpisode ||
       url.startsWith('mmcloud://') ||
+      // Mod fix: personal netdisk library episodes (mmcloudlib://play?)
+      // resolve via the built-in netdisk proxy/direct link; they must
+      // not be blocked for missing playUrl/parses parser config.
+      url.startsWith('mmcloudlib://play?') ||
       url.startsWith('mmemby://play?') ||
       url.startsWith('mmjellyfin://play?') ||
       url.startsWith('mmplex://play?') ||
