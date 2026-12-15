@@ -217,7 +217,7 @@ extension _WindowsShell on _AdaptiveShellState {
     final history =
         _privateSessionUnlocked || !widget.storage.showContinueWatching
             ? <WatchHistoryEntry>[]
-            : _cachedWatchHistory.take(3).toList();
+            : HistoryDedupe.dedupe(_cachedWatchHistory).take(3).toList(); // mod: 按剧去重
     final showHero = widget.storage.showHeroBanner;
     return LayoutBuilder(builder: (context, box) {
       final contentWidth = (box.maxWidth - pad * 2).clamp(320.0, 4096.0);
@@ -1512,7 +1512,9 @@ extension _WindowsShell on _AdaptiveShellState {
     final segment =
         _privateSessionUnlocked && _librarySegment == 2 ? 0 : _librarySegment;
     final history =
-        _privateSessionUnlocked ? <WatchHistoryEntry>[] : _cachedWatchHistory;
+        _privateSessionUnlocked
+            ? <WatchHistoryEntry>[]
+            : HistoryDedupe.dedupe(_cachedWatchHistory); // mod: 按剧去重+海报
     final favorites = segment == 0
         ? widget.storage.getFavorites(forPrivate: _privateSessionUnlocked)
         : const <FavoriteEntry>[];

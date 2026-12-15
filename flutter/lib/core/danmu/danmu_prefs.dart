@@ -30,6 +30,7 @@ class DanmuSettings {
   final bool showScroll;
   final bool showTop;
   final bool showBottom;
+  final bool allWhite; // mod: 全白弹幕
   final int maxRows;
   final List<String> blockRules;
   final Set<String>? authorizedCredentialOrigins;
@@ -47,6 +48,7 @@ class DanmuSettings {
     this.showScroll = true,
     this.showTop = true,
     this.showBottom = true,
+    this.allWhite = false,
     this.maxRows = 14,
     this.blockRules = const <String>[],
     this.authorizedCredentialOrigins,
@@ -80,6 +82,7 @@ class DanmuSettings {
     bool? showScroll,
     bool? showTop,
     bool? showBottom,
+    bool? allWhite,
     int? maxRows,
     List<String>? blockRules,
     Set<String>? authorizedCredentialOrigins,
@@ -98,6 +101,7 @@ class DanmuSettings {
       showScroll: showScroll ?? this.showScroll,
       showTop: showTop ?? this.showTop,
       showBottom: showBottom ?? this.showBottom,
+      allWhite: allWhite ?? this.allWhite,
       maxRows: clampMaxRows(maxRows ?? this.maxRows),
       blockRules: sanitizeBlockRules(blockRules ?? this.blockRules),
       authorizedCredentialOrigins: clearAuthorizedCredentialOrigins
@@ -174,6 +178,7 @@ class DanmuPrefs {
   static const String keyShowScroll = 'danmu_show_scroll';
   static const String keyShowTop = 'danmu_show_top';
   static const String keyShowBottom = 'danmu_show_bottom';
+  static const String keyAllWhite = 'mod_danmu_all_white';
   static const String keyMaxRows = 'danmu_max_rows';
   static const String keyBlockRules = 'danmu_block_rules';
   static const String keySourcesInitialized = 'danmu_sources_initialized';
@@ -591,6 +596,7 @@ class DanmuPrefs {
       showScroll: sp.getBool(keyShowScroll) ?? true,
       showTop: sp.getBool(keyShowTop) ?? true,
       showBottom: sp.getBool(keyShowBottom) ?? true,
+      allWhite: sp.getBool(keyAllWhite) ?? false,
       maxRows: DanmuSettings.clampMaxRows(sp.getInt(keyMaxRows) ?? 14),
       blockRules: DanmuSettings.sanitizeBlockRules(
         sp.getStringList(keyBlockRules) ?? const <String>[],
@@ -629,6 +635,7 @@ class DanmuPrefs {
     await sp.setBool(keyShowScroll, settings.showScroll);
     await sp.setBool(keyShowTop, settings.showTop);
     await sp.setBool(keyShowBottom, settings.showBottom);
+    await sp.setBool(keyAllWhite, settings.allWhite);
     await sp.setInt(keyMaxRows, DanmuSettings.clampMaxRows(settings.maxRows));
     await sp.setStringList(
       keyBlockRules,

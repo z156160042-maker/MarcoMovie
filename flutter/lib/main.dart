@@ -25,6 +25,7 @@ import 'ui/ios_liquid_glass.dart';
 import 'ui/tv/tv_living_room_shell.dart';
 import 'ui/windows_title_bar.dart';
 import 'ui/windows_appearance.dart';
+import 'ui/mod/independent_player_window.dart'; // mod port
 typedef MarcoAppBootstrapResult = ({StorageService storage, CmsClient client});
 
 bool _isIosAppPlatform() =>
@@ -108,6 +109,7 @@ void _applyWinningBootstrapSideEffects(MarcoAppBootstrapResult result) {
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   configureWindowsDataDirOverride(args);
+  IndependentPlayerWindow.parentArgs = args; // mod port
   AppLog.init();
   MarcoLaunchDiagnostics.record('dart_main');
   FlutterError.onError = (FlutterErrorDetails details) {
@@ -155,6 +157,13 @@ Future<void> main(List<String> args) async {
       ),
     );
   } catch (_) {}
+  final modPlayerPayload =
+      IndependentPlayerWindow.payloadPathFromArgs(args);
+  if (modPlayerPayload != null && Platform.isWindows) {
+    // Mod: independent player window (child process, player only).
+    runApp(ModPlayerWindowApp(payloadPath: modPlayerPayload));
+    return;
+  }
   runApp(const MarcoBootstrapApp());
 }
 

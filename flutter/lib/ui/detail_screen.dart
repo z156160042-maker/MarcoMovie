@@ -48,6 +48,10 @@ import 'player/ohos_playback_sheet.dart';
 import 'series_scrape_sheet.dart';
 import 'source_verification_dialog.dart';
 import 'windows_appearance.dart';
+import 'mod/independent_player_window.dart'; // mod port
+import '../core/mod/mod_prefs.dart'; // mod port
+import 'mod/mod_widgets.dart'; // mod port
+import '../core/mod/manual_match_store.dart'; // mod port
 import 'windows_title_bar.dart';
 part 'windows_detail.dart';
 
@@ -3416,6 +3420,28 @@ class _DetailScreenState extends State<DetailScreen> {
       await Navigator.of(context).push(
         buildApplePageRoute<void>(builder: buildPlayer),
       );
+    } else if (isWindowsDesktopUi &&
+        await ModPrefs.independentPlayerWindow()) {
+      // Mod: independent player window; main window minimizes while
+      // the child player process runs, restores on exit. Falls back
+      // to the in-window route below when spawning fails.
+      final launched = await IndependentPlayerWindow.launch(
+        ModPlayerPayload(
+          siteKey: targetSite.key,
+          videoId: targetVideo.id,
+          title: targetVideo.title,
+          poster: targetVideo.poster,
+          lineIndex: safeLine,
+          episodeIndex: safeEp,
+          positionMs: effectiveResumeMs,
+        ),
+        minimizeMain: await ModPrefs.minimizeMainOnPlay(),
+      );
+      if (!launched && mounted) {
+        await Navigator.of(context).push(
+          MaterialPageRoute<void>(builder: buildPlayer),
+        );
+      }
     } else {
       final hasWindowsAppearance =
           isWindowsDesktopUi && WindowsAppearanceScope.maybeOf(context) != null;

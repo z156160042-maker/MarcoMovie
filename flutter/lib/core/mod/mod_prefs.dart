@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Mod port (Windows): user preferences for ported features.
+// All values are user-entered / user-toggled; nothing is bundled.
+import 'package:shared_preferences/shared_preferences.dart';
+
+class ModPrefs {
+  static const _kTmdbToken = 'mod_tmdb_read_token';
+  static const _kAllWhiteDanmu = 'mod_danmu_all_white';
+  static const _kAutoUpdate = 'mod_auto_update_check';
+  static const _kIndependentWindow = 'mod_independent_player_window';
+  static const _kMinimizeMain = 'mod_minimize_main_on_play';
+
+  static Future<SharedPreferences> _p() => SharedPreferences.getInstance();
+
+  /// User's own TMDB v4 Read Access Token (entered by the user, never bundled).
+  static Future<String> tmdbToken() async =>
+      (await _p()).getString(_kTmdbToken)?.trim() ?? '';
+  static Future<void> setTmdbToken(String v) async =>
+      (await _p()).setString(_kTmdbToken, v.trim());
+
+  static Future<bool> allWhiteDanmu() async =>
+      (await _p()).getBool(_kAllWhiteDanmu) ?? false;
+  static Future<void> setAllWhiteDanmu(bool v) async =>
+      (await _p()).setBool(_kAllWhiteDanmu, v);
+
+  /// Auto-update check defaults OFF (mod rule: freeze working versions).
+  static Future<bool> autoUpdateCheck() async =>
+      (await _p()).getBool(_kAutoUpdate) ?? false;
+  static Future<void> setAutoUpdateCheck(bool v) async =>
+      (await _p()).setBool(_kAutoUpdate, v);
+
+  /// Independent player window + minimize main window while playing.
+  static Future<bool> independentPlayerWindow() async =>
+      (await _p()).getBool(_kIndependentWindow) ?? true;
+  static Future<void> setIndependentPlayerWindow(bool v) async =>
+      (await _p()).setBool(_kIndependentWindow, v);
+
+  static Future<bool> minimizeMainOnPlay() async =>
+      (await _p()).getBool(_kMinimizeMain) ?? true;
+  static Future<void> setMinimizeMainOnPlay(bool v) async =>
+      (await _p()).setBool(_kMinimizeMain, v);
+}

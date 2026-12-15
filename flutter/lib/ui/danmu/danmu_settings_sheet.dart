@@ -847,6 +847,11 @@ class _DanmuSettingsSheetState extends State<DanmuSettingsSheet> {
                 selected: _settings.showBottom,
                 onSelected: (v) => _update(_settings.copyWith(showBottom: v)),
               ),
+              FilterChip(
+                label: const Text('全白'),
+                selected: _settings.allWhite,
+                onSelected: (v) => _update(_settings.copyWith(allWhite: v)),
+              ),
             ],
           ),
           const Divider(height: 28, color: AppleColors.separator),

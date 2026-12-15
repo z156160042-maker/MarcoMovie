@@ -240,6 +240,26 @@ extension _WindowsDetail on _DetailScreenState {
           onPressed: _showDownloadSheet,
         ),
         _windowsHeroPillAction(
+          label: '手动匹配',
+          icon: CupertinoIcons.search,
+          onPressed: () async {
+            // Mod: manual TMDB match, remembered per whole show.
+            final match = await showManualTmdbMatchDialog(
+              context,
+              rawTitle: _video.title,
+            );
+            if (match != null) {
+              await ManualMatchStore.save(match, title: _video.title);
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text('已匹配 TMDB：${match.title}')),
+                );
+                _updateWindowsState(() {});
+              }
+            }
+          },
+        ),
+        _windowsHeroPillAction(
           label: '网盘账号',
           icon: CupertinoIcons.cloud,
           onPressed: () => showNetdiskAccountSheet(

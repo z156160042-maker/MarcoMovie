@@ -73,6 +73,7 @@ import 'motion/aurora_background.dart';
 import 'motion/ios27_springs.dart';
 import 'motion/player_enter_transition.dart';
 import 'netdisk_sheet.dart';
+import '../core/mod/history_dedupe.dart'; // mod port
 import 'official_channel_notice.dart';
 import 'onboarding/onboarding_prefs.dart';
 import 'onboarding/onboarding_screen.dart';

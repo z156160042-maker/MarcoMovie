@@ -477,7 +477,7 @@ class DanmuLayerPainter extends CustomPainter {
       measureWidth: (item) => painterPool
           .acquire(
             text: item.text,
-            rgbColor: item.rgbColor,
+            rgbColor: settings.allWhite ? 0xFFFFFF : item.rgbColor,
             fontSize: effectiveFontSize,
             opacity: settings.opacity,
           )
@@ -489,7 +489,7 @@ class DanmuLayerPainter extends CustomPainter {
     for (final entry in layoutEngine.activeIterable) {
       final tp = painterPool.acquire(
         text: entry.item.text,
-        rgbColor: entry.item.rgbColor,
+        rgbColor: settings.allWhite ? 0xFFFFFF : entry.item.rgbColor,
         fontSize: effectiveFontSize,
         opacity: settings.opacity,
       );
