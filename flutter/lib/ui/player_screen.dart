@@ -21,6 +21,8 @@ import '../core/container_metadata_reader.dart';
 import '../core/download_service.dart';
 import '../core/danmu/dandanplay_provider.dart';
 import '../core/danmu/danmu_prefs.dart';
+import '../core/mod/manual_match_store.dart';
+import '../core/mod/season_episode_parser.dart';
 import '../core/danmu/provider.dart';
 import '../core/danmu/segment_cache.dart';
 import '../core/emby_library.dart';
@@ -876,6 +878,7 @@ class _PlayerScreenState extends State<PlayerScreen>
       WidgetsBinding.instance.runtimeType.toString().contains('Test');
   String _extraTrackSpecInfo = '';
   DanmuSettings _danmuSettings = const DanmuSettings();
+  String _modManualShowTitle = ''; // mod: danmu auto-match uses manual TMDB name
   DanmuProvider? _danmuProvider;
   bool _ownsDanmuProvider = false;
   DanmuSegmentCache? _danmuCache;
@@ -7397,6 +7400,13 @@ class _PlayerScreenState extends State<PlayerScreen>
     if (OhosRuntime.isOhos) return;
     try {
       final loaded = await DanmuPrefs.load();
+      try {
+        final manual = await ManualMatchStore.lookup(
+          title: widget.video.title,
+          fileName: _currentEpisode.name,
+        );
+        if (manual != null) _modManualShowTitle = manual.title;
+      } catch (_) {}
       if (!mounted) return;
       setState(() {
         _danmuSettings = widget.danmuEnabled && !loaded.enabled
@@ -7855,6 +7865,9 @@ class _PlayerScreenState extends State<PlayerScreen>
     if (manualCalibration != null &&
         manualCalibration.workTitle.trim().isNotEmpty) {
       effectiveTitle = manualCalibration.workTitle.trim();
+    } else if (_modManualShowTitle.trim().isNotEmpty) {
+      // mod: 手动匹配剧名优先于文件名 (housewives.s08e01... -> 绝望主妇)
+      effectiveTitle = _modManualShowTitle.trim();
     } else if (override != null && override.effectiveDanmuTitle.isNotEmpty) {
       effectiveTitle = override.effectiveDanmuTitle;
     } else if (epInfo != null &&
@@ -7886,8 +7899,17 @@ class _PlayerScreenState extends State<PlayerScreen>
       effectiveEpNum = 0;
       canAutoMatch = false;
     } else {
-      effectiveEpNum = 0;
-      canAutoMatch = false;
+      // mod: parsed SxxExx episode number enables auto-match for files.
+      final parsed = SeasonEpisodeParser.parse(_currentEpisode.name);
+      final parsedEp = parsed.episode ??
+          SeasonEpisodeParser.parse(widget.video.title).episode;
+      if (parsedEp != null && parsedEp > 0) {
+        effectiveEpNum = parsedEp;
+        canAutoMatch = true;
+      } else {
+        effectiveEpNum = 0;
+        canAutoMatch = false;
+      }
     }
     final effectiveDurMs = _duration.inMilliseconds > 0
         ? _duration.inMilliseconds

@@ -70,10 +70,70 @@ class DanmuSettingsSheet extends StatefulWidget {
     VoidCallback? onOpenAiMatch,
   }) async {
     if (OhosRuntime.isOhos) return;
+    // mod: Yumilo-style small right-side panel on wide screens.
+    if (MediaQuery.sizeOf(context).width > 700) {
+      await showGeneralDialog<void>(
+        context: context,
+        barrierDismissible: true,
+        barrierLabel: '弹幕设置',
+        barrierColor: Colors.black26,
+        pageBuilder: (ctx, _, __) => Align(
+          alignment: Alignment.centerRight,
+          child: Padding(
+            padding: const EdgeInsets.only(right: 14, top: 24, bottom: 24),
+            child: Material(
+              color: const Color(0xF21C1F26),
+              borderRadius: BorderRadius.circular(18),
+              clipBehavior: Clip.antiAlias,
+              child: SizedBox(
+                width: 340,
+                height: MediaQuery.sizeOf(ctx).height * 0.86,
+                child: Column(children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 14, 8, 4),
+                    child: Row(children: [
+                      const Expanded(
+                          child: Text('弹幕设置',
+                              style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w700))),
+                      IconButton(
+                        icon: const Icon(Icons.close,
+                            color: Colors.white70, size: 19),
+                        onPressed: () => Navigator.of(ctx).pop(),
+                      ),
+                    ]),
+                  ),
+                  Expanded(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+                      child: DanmuSettingsSheet(
+                        initialSettings: initialSettings,
+                        onChanged: onChanged,
+                        currentMatchSummary: currentMatchSummary,
+                        episodeOffset: episodeOffset,
+                        onEpisodeOffsetChanged: onEpisodeOffsetChanged,
+                        onSearchCandidates: onSearchCandidates,
+                        onSelectCandidate: onSelectCandidate,
+                        initialSearchKeyword: initialSearchKeyword,
+                        initialEpisodeNumber: initialEpisodeNumber,
+                        onOpenAiMatch: onOpenAiMatch,
+                      ),
+                    ),
+                  ),
+                ]),
+              ),
+            ),
+          ),
+        ),
+      );
+      return;
+    }
     await showIos27LiquidSheet<void>(
       context: context,
       title: '弹幕设置',
-      maxWidth: 540,
+      maxWidth: 420,
       builder: (ctx) => DanmuSettingsSheet(
         initialSettings: initialSettings,
         onChanged: onChanged,
