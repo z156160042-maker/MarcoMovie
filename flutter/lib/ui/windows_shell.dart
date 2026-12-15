@@ -281,7 +281,61 @@ extension _WindowsShell on _AdaptiveShellState {
             child: Scaffold(
               backgroundColor: Colors.transparent,
               body: WindowsBackdrop(
-                  child: SafeArea(
+                  child: ValueListenableBuilder<bool>(
+                      valueListenable: ModPrefs.immersiveHome,
+                      builder: (context, immersivePref, _) {
+                        // mod: immersive home — hero runs to the window
+                        // top, glass top bar floats over it. Other pages
+                        // (and the toggle off) keep the classic bar.
+                        final immersive = immersivePref &&
+                            _windowsPage == 'home' &&
+                            _config != null;
+                        if (immersive) {
+                          return Stack(children: [
+                            Positioned.fill(child: _windowsHome(pad)),
+                            Positioned(
+                                top: 0,
+                                left: 0,
+                                right: 0,
+                                child: _windowsImmersiveTopBar(pad)),
+                            if (_privateSessionUnlocked)
+                              Positioned(
+                                  top: 62,
+                                  left: pad,
+                                  child: Material(
+                                      color: Colors.black
+                                          .withValues(alpha: .45),
+                                      borderRadius: BorderRadius.circular(999),
+                                      child: Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 14, vertical: 6),
+                                          child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                const Icon(
+                                                    CupertinoIcons.lock_shield,
+                                                    color: Colors.white,
+                                                    size: 15),
+                                                const SizedBox(width: 7),
+                                                const Text('隐私空间',
+                                                    style: TextStyle(
+                                                        color: Colors.white,
+                                                        fontSize: 13)),
+                                                const SizedBox(width: 10),
+                                                InkWell(
+                                                    onTap: _exitPrivacySpace,
+                                                    child: const Text('退出',
+                                                        style: TextStyle(
+                                                            color: Color(
+                                                                0xFF7DD3FC),
+                                                            fontSize: 13,
+                                                            fontWeight:
+                                                                FontWeight
+                                                                    .w600))),
+                                              ])))),
+                          ]);
+                        }
+                        return SafeArea(
                       bottom: false,
                       child: Column(children: [
                         Padding(
@@ -425,8 +479,268 @@ extension _WindowsShell on _AdaptiveShellState {
                           'settings' => _windowsSettingsPage(pad),
                           _ => _windowsHome(pad),
                         }),
-                      ]))),
+                      ]));
+                      })),
             )));
+  }
+
+
+  String get _currentSubscriptionName {
+    final subs = widget.storage.getSubscriptions();
+    for (final sub in subs) {
+      if (sub.enabled && !sub.isEffectivelyPrivate) return sub.name;
+    }
+    final subId = _activeSite?.subscriptionId ?? '';
+    for (final sub in subs) {
+      if (sub.id == subId) return sub.name;
+    }
+    return '多仓';
+  }
+
+  /// Glass capsule used by the immersive home top bar.
+  Widget _modGlass({required Widget child, double radius = 999}) {
+    final dark = winDark(context);
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(radius),
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+        child: Container(
+          decoration: BoxDecoration(
+            color: dark
+                ? Colors.black.withValues(alpha: .42)
+                : Colors.white.withValues(alpha: .72),
+            borderRadius: BorderRadius.circular(radius),
+            border: Border.all(
+              color: dark
+                  ? Colors.white.withValues(alpha: .16)
+                  : Colors.white.withValues(alpha: .55),
+            ),
+          ),
+          child: Material(type: MaterialType.transparency, child: child),
+        ),
+      ),
+    );
+  }
+
+  Widget _modGlassCapsule({
+    required IconData icon,
+    required String label,
+    required VoidCallback onTap,
+    double maxLabelWidth = 150,
+    Color? iconColor,
+  }) {
+    return _modGlass(
+      child: InkWell(
+        borderRadius: BorderRadius.circular(999),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(icon, size: 17, color: iconColor ?? winAccent(context)),
+            const SizedBox(width: 8),
+            ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: maxLabelWidth),
+              child: Text(label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                      color: winInk(context),
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w600)),
+            ),
+            const SizedBox(width: 6),
+            Icon(CupertinoIcons.chevron_down,
+                size: 13, color: winMuted(context)),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  Widget _modGlassCircle({
+    required IconData icon,
+    required String tooltip,
+    required VoidCallback onTap,
+  }) {
+    return Tooltip(
+      message: tooltip,
+      child: _modGlass(
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(11),
+            child: Icon(icon, size: 19, color: winInk(context)),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Immersive home top bar: subscription + site capsules on the left,
+  /// glass nav capsule in the middle （首页/收藏/最近/追更 + 发现/直播/我的）,
+  /// search/settings circles on the right, next to the window caption
+  /// buttons (which the frame overlays at the top-right corner).
+  Widget _windowsImmersiveTopBar(double pad) {
+    void openLibrary(int segment) => _updateWindowsState(() {
+          _windowsPage = 'library';
+          _librarySegment = segment;
+        });
+    Widget navItem(IconData icon, String label, VoidCallback onTap,
+        {bool selected = false}) {
+      final color = selected ? winAccent(context) : winMuted(context);
+      return InkWell(
+        borderRadius: BorderRadius.circular(999),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Icon(icon, size: 16, color: color),
+            const SizedBox(width: 6),
+            Text(label,
+                style: TextStyle(
+                    color: selected ? winAccent(context) : winInk(context),
+                    fontSize: 14,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500)),
+          ]),
+        ),
+      );
+    }
+
+    Widget navIcon(IconData icon, String tooltip, VoidCallback onTap) {
+      return Tooltip(
+        message: tooltip,
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(9),
+            child: Icon(icon, size: 17, color: winMuted(context)),
+          ),
+        ),
+      );
+    }
+
+    final leftCapsules = ValueListenableBuilder<bool>(
+              valueListenable: ModPrefs.depotSiteButtons,
+              builder: (_, show, __) => !show
+                  ? _modGlass(
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(999),
+                        onTap: _handleHomeLogoTap,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 16, vertical: 9),
+                          child: Row(mainAxisSize: MainAxisSize.min, children: [
+                            Image.asset('assets/logo_mark.png',
+                                width: 24, height: 24),
+                            const SizedBox(width: 8),
+                            Text('MarcoMovie',
+                                style: TextStyle(
+                                    color: winInk(context),
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w600)),
+                          ]),
+                        ),
+                      ),
+                    )
+                  : Row(mainAxisSize: MainAxisSize.min, children: [
+                      _modGlassCapsule(
+                        icon: CupertinoIcons.play_circle_fill,
+                        label: _currentSubscriptionName,
+                        onTap: _showModDepotDialog,
+                      ),
+                      const SizedBox(width: 10),
+                      _modGlassCapsule(
+                        icon: CupertinoIcons.layers,
+                        label: _activeSite?.name ?? '换源',
+                        maxLabelWidth: 170,
+                        iconColor: winMuted(context),
+                        onTap: _showModSiteDialog,
+                      ),
+                    ]),
+    );
+    final navCapsule = _modGlass(
+              child: Padding(
+                padding: const EdgeInsets.all(3),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  navItem(CupertinoIcons.house, '首页',
+                      () => _windowsNavigate('home'),
+                      selected: true),
+                  navItem(CupertinoIcons.heart, '收藏', () => openLibrary(0)),
+                  navItem(CupertinoIcons.clock, '最近', () => openLibrary(1)),
+                  navItem(CupertinoIcons.tv, '追更', () => openLibrary(3)),
+                  Container(
+                    width: 1,
+                    height: 20,
+                    margin: const EdgeInsets.symmetric(horizontal: 4),
+                    color: winSurfaceBorder(context),
+                  ),
+                  navIcon(CupertinoIcons.sparkles, '发现',
+                      () => _windowsNavigate('discover')),
+                  navIcon(
+                      CupertinoIcons.antenna_radiowaves_left_right,
+                      '直播',
+                      () => _windowsNavigate('live')),
+                  navIcon(CupertinoIcons.person, '我的',
+                      () => _windowsNavigate('library')),
+                ]),
+              ),
+    );
+    final searchCircle = _modGlassCircle(
+              icon: CupertinoIcons.search,
+              tooltip: '搜索影片 · Ctrl+K',
+              onTap: _showGlobalSearchSheet,
+    );
+    final settingsCircle = _modGlassCircle(
+              icon: CupertinoIcons.gear_alt,
+              tooltip: '设置',
+              onTap: () => _windowsNavigate('settings'),
+    );
+    return SizedBox(
+      height: 58,
+      child: Stack(children: [
+        // Glass pill behind the frame's caption buttons （最小化/还原/关闭）.
+        Positioned(
+          top: 7,
+          right: 8,
+          width: 146,
+          height: 42,
+          child: _modGlass(child: const SizedBox.expand()),
+        ),
+        Padding(
+          // Right inset reserves the caption-button zone.
+          padding: EdgeInsets.fromLTRB(pad, 8, 166, 0),
+          child: LayoutBuilder(builder: (context, box) {
+            if (box.maxWidth < 980) {
+              // Narrow window: keep every entry reachable by scrolling
+              // the bar sideways instead of overflowing.
+              return SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(children: [
+                  leftCapsules,
+                  const SizedBox(width: 14),
+                  navCapsule,
+                  const SizedBox(width: 14),
+                  searchCircle,
+                  const SizedBox(width: 10),
+                  settingsCircle,
+                ]),
+              );
+            }
+            return Row(children: [
+              leftCapsules,
+              const Spacer(),
+              navCapsule,
+              const Spacer(),
+              searchCircle,
+              const SizedBox(width: 10),
+              settingsCircle,
+            ]);
+          }),
+        ),
+      ]),
+    );
   }
 
   Widget _windowsHeading(String title, {List<Widget> actions = const []}) =>
@@ -489,90 +803,133 @@ extension _WindowsShell on _AdaptiveShellState {
             ? <WatchHistoryEntry>[]
             : (ModPrefs.historyDedupe.value ? HistoryDedupe.dedupe(_cachedWatchHistory) : _cachedWatchHistory).take(10).toList();
     final showHero = widget.storage.showHeroBanner;
-    // mod home redesign: phone-style carousel + curated shelves. The
-    // carousel falls back to live curated trending when the current
-    // source has no recommendations; shelves hide when data is absent.
-    return ListView(padding: EdgeInsets.fromLTRB(pad, 0, pad, 32), children: [
-      if (showHero)
-        ModHomeCarousel(
-          items: _windowsRecommendedVideos,
-          onOpenSourceVideo: (video) {
-            if (_activeSite != null) _openVideoDetail(_activeSite!, video);
-          },
-          onOpenCuratedVideo: (video) => _openVideoDetail(
-              CuratedDiscoveryService.curatedSiteSentinel, video),
-        ),
-      if (history.isNotEmpty) ...[
-        Padding(
-          padding: const EdgeInsets.only(top: 28, bottom: 14),
-          child: Row(children: [
-            Expanded(
-                child: Text('继续观看',
-                    style: TextStyle(
-                        color: winInk(context),
-                        fontSize: 21,
-                        fontWeight: FontWeight.w700))),
-            WinButton('全部',
-                icon: CupertinoIcons.chevron_right,
-                onPressed: () => _updateWindowsState(() {
-                      _windowsPage = 'library';
-                      _librarySegment = 1;
-                    })),
-          ]),
-        ),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          physics: const BouncingScrollPhysics(),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              for (var i = 0; i < history.length; i++) ...[
-                if (i > 0) const SizedBox(width: 16),
-                SizedBox(width: 152, child: _windowsHistoryCard(history[i])),
-              ],
-            ],
-          ),
-        ),
-      ],
-      if (!_privateSessionUnlocked && widget.storage.showCuratedDiscovery)
-        ModHomeSections(
-          sourceVideos: _windowsRecommendedVideos,
-          onOpenCuratedVideo: (video) => _openVideoDetail(
-              CuratedDiscoveryService.curatedSiteSentinel, video),
-          onOpenSourceVideo: (video) {
-            if (_activeSite != null) _openVideoDetail(_activeSite!, video);
-          },
-          onOpenSettings: () => _windowsNavigate('settings'),
-          onBrowseAll: () => _windowsNavigate('discover'),
-        ),
-      if (!_privateSessionUnlocked && _activeSite != null)
-        ModCurrentSiteSection(
-          key: ValueKey('site-section-${_activeSite!.key}'),
-          siteKey: _activeSite!.key,
-          siteName: _activeSite!.name,
-          categories: _categories,
-          initialVideos: _homeVideos,
-          loadCategory: (catId) async {
-            final site = _activeSite!;
-            if (catId.isEmpty) {
-              final (_, listing) = await widget.client.fetchHome(site);
+    // mod: immersive home (full-bleed hero + floating glass top bar in
+    // the shell) vs the classic card carousel layout.
+    final immersive = ModPrefs.immersiveHome.value && _config != null;
+    final continueWatching = history.isEmpty
+        ? null
+        : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Padding(
+              padding: const EdgeInsets.only(top: 28, bottom: 14),
+              child: Row(children: [
+                Expanded(
+                    child: Text('继续观看',
+                        style: TextStyle(
+                            color: winInk(context),
+                            fontSize: 21,
+                            fontWeight: FontWeight.w700))),
+                WinButton('全部',
+                    icon: CupertinoIcons.chevron_right,
+                    onPressed: () => _updateWindowsState(() {
+                          _windowsPage = 'library';
+                          _librarySegment = 1;
+                        })),
+              ]),
+            ),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              physics: const BouncingScrollPhysics(),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (var i = 0; i < history.length; i++) ...[
+                    if (i > 0) const SizedBox(width: 16),
+                    SizedBox(
+                        width: 152, child: _windowsHistoryCard(history[i])),
+                  ],
+                ],
+              ),
+            ),
+          ]);
+    final sections =
+        (!_privateSessionUnlocked && widget.storage.showCuratedDiscovery)
+            ? ModHomeSections(
+                sourceVideos: _windowsRecommendedVideos,
+                onOpenCuratedVideo: (video) => _openVideoDetail(
+                    CuratedDiscoveryService.curatedSiteSentinel, video),
+                onOpenSourceVideo: (video) {
+                  if (_activeSite != null) {
+                    _openVideoDetail(_activeSite!, video);
+                  }
+                },
+                onOpenSettings: () => _windowsNavigate('settings'),
+                onBrowseAll: () => _windowsNavigate('discover'),
+                showTags: immersive,
+                // Immersive order: hero → tag row → 继续观看 → shelves.
+                betweenTagsAndSections:
+                    immersive ? continueWatching : null,
+              )
+            : null;
+    final siteSection = (!_privateSessionUnlocked && _activeSite != null)
+        ? ModCurrentSiteSection(
+            key: ValueKey('site-section-${_activeSite!.key}'),
+            siteKey: _activeSite!.key,
+            siteName: _activeSite!.name,
+            categories: _categories,
+            initialVideos: _homeVideos,
+            loadCategory: (catId) async {
+              final site = _activeSite!;
+              if (catId.isEmpty) {
+                final (_, listing) = await widget.client.fetchHome(site);
+                return listing.videos;
+              }
+              final listing =
+                  await widget.client.fetchCategory(site, catId, 1);
               return listing.videos;
-            }
-            final listing = await widget.client.fetchCategory(site, catId, 1);
-            return listing.videos;
-          },
-          onOpenVideo: (video) => _openVideoDetail(_activeSite!, video),
-        )
-      else if (_windowsRecommendedVideos.isEmpty)
+            },
+            onOpenVideo: (video) => _openVideoDetail(_activeSite!, video),
+          )
+        : null;
+    final emptyHint = (siteSection == null &&
+            _windowsRecommendedVideos.isEmpty)
+        ? Padding(
+            padding: const EdgeInsets.only(top: 28),
+            child: _windowsEmpty(
+              '从一部影片开始',
+              '选择内容来源，或搜索想看的影片。',
+              action: _showSitePickerDialog,
+              button: '选择片源',
+            ),
+          )
+        : null;
+    final hero = (showHero && ModPrefs.carouselEnabled.value)
+        ? ModHomeCarousel(
+            items: _windowsRecommendedVideos,
+            immersive: immersive,
+            onOpenSourceVideo: (video) {
+              if (_activeSite != null) _openVideoDetail(_activeSite!, video);
+            },
+            onOpenCuratedVideo: (video) => _openVideoDetail(
+                CuratedDiscoveryService.curatedSiteSentinel, video),
+          )
+        : null;
+    if (immersive) {
+      return ListView(padding: const EdgeInsets.only(bottom: 32), children: [
+        // Full-bleed hero to the window top; when the carousel is off
+        // or empty, keep content clear of the floating top bar.
+        if (hero != null) hero else const SizedBox(height: 72),
         Padding(
-          padding: const EdgeInsets.only(top: 28),
-          child: _windowsEmpty(
-            '从一部影片开始',
-            '选择内容来源，或搜索想看的影片。',
-            action: _showSitePickerDialog,
-            button: '选择片源',
-          ),
+          padding: EdgeInsets.symmetric(horizontal: pad),
+          child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (sections != null)
+                  sections
+                else if (continueWatching != null)
+                  continueWatching,
+                if (siteSection != null) siteSection,
+                if (emptyHint != null) emptyHint,
+              ]),
         ),
+      ]);
+    }
+    // Classic layout: card carousel + shelves (immersive toggle off).
+    return ListView(padding: EdgeInsets.fromLTRB(pad, 0, pad, 32), children: [
+      if (hero != null) hero,
+      if (continueWatching != null) continueWatching,
+      if (sections != null) sections,
+      if (siteSection != null) siteSection,
+      if (emptyHint != null) emptyHint,
     ]);
   }
 
@@ -1772,8 +2129,13 @@ extension _WindowsShell on _AdaptiveShellState {
         _privateSessionUnlocked
             ? <WatchHistoryEntry>[]
             : (ModPrefs.historyDedupe.value ? HistoryDedupe.dedupe(_cachedWatchHistory) : _cachedWatchHistory); // mod: 按剧去重+海报
-    final favorites = segment == 0
-        ? widget.storage.getFavorites(forPrivate: _privateSessionUnlocked)
+    final favorites = (segment == 0 || segment == 3)
+        ? (segment == 3
+            ? (widget.storage
+                    .getFavorites(forPrivate: _privateSessionUnlocked)
+                    .toList()
+                  ..sort((a, b) => b.updated.compareTo(a.updated)))
+            : widget.storage.getFavorites(forPrivate: _privateSessionUnlocked))
         : const <FavoriteEntry>[];
     Map<String, String>? historyPosterById;
     Map<String, String>? historyPosterByTitle;
@@ -1811,6 +2173,7 @@ extension _WindowsShell on _AdaptiveShellState {
             for (final entry in [
               (1, '继续观看'),
               (0, '收藏'),
+              (3, '追更'),
               if (!_privateSessionUnlocked) (2, '下载')
             ])
               WinButton(entry.$2,
@@ -1833,8 +2196,12 @@ extension _WindowsShell on _AdaptiveShellState {
                           isHistory ? history.length : favorites.length;
                       if (itemCount == 0) {
                         return _windowsEmpty(
-                            isHistory ? '还没有观看记录' : '收藏喜欢的影片',
-                            '找到一部喜欢的影片，开始观看或加入收藏。',
+                            isHistory
+                                ? '还没有观看记录'
+                                : (segment == 3 ? '还没有追更的剧' : '收藏喜欢的影片'),
+                            segment == 3
+                                ? '把在追的剧加入收藏，这里按最近更新排序，方便接着追。'
+                                : '找到一部喜欢的影片，开始观看或加入收藏。',
                             action: () => _windowsNavigate('discover'),
                             button: '去发现');
                       }
@@ -1868,7 +2235,9 @@ extension _WindowsShell on _AdaptiveShellState {
                         key: PageStorageKey<String>(
                           isHistory
                               ? 'windows-library-history'
-                              : 'windows-library-favorites',
+                              : (segment == 3
+                                  ? 'windows-library-following'
+                                  : 'windows-library-favorites'),
                         ),
                         gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                           crossAxisCount: count,
@@ -2536,177 +2905,462 @@ extension _WindowsShell on _AdaptiveShellState {
       _windowsEmpty('从一部影片开始。', '添加内容来源，搜索想看的影片。你的收藏与观看记录会保存在这里。',
           action: _showImportConfigDialog);
   Widget _windowsSearch(double pad) {
-    final entries = <String, CmsSite>{
-      for (final site in _visibleSupportedSites)
-        '${site.subscriptionId}:${site.key}': site,
-      for (final row in _searchResults)
-        '${row.$1.subscriptionId}:${row.$1.key}': row.$1,
-    };
-    final preferredSiteKey = _activeSite == null
-        ? null
-        : '${_activeSite!.subscriptionId}:${_activeSite!.key}';
-    final allGroups = WorkAggregation.aggregateSearchResults(
-      results: _searchResults,
-      query: _searchController.text,
-      sourceLabelOf: (site) => site.name,
-      preferredSiteKey: preferredSiteKey,
-    );
-    final groups = _searchSiteFilterKey.isEmpty
-        ? allGroups
-        : allGroups
-            .map((g) => g.anchoredToSiteKey(_searchSiteFilterKey))
-            .whereType<AggregatedWorkGroup>()
-            .toList();
-    final history =
-        widget.storage.getSearchHistory(forPrivate: _privateSessionUnlocked);
-    final isGridLayout = widget.storage.windowsSearchLayout != 'list';
-    final isDark = winDark(context);
-    return Padding(
-        padding: EdgeInsets.fromLTRB(pad, 8, pad, 20),
-        child: Column(children: [
-          _windowsHeading(_privateSessionUnlocked ? '隐私空间搜索' : '搜索', actions: [
-            Container(
-              padding: const EdgeInsets.all(3),
-              decoration: BoxDecoration(
-                color: isDark
+    return ValueListenableBuilder<bool>(
+      valueListenable: ModPrefs.searchExactMatch,
+      builder: (context, exact, _) {
+        final keyword =
+            _searchKeyword.isNotEmpty ? _searchKeyword : _searchController.text;
+        final filtered = modFilterSearchResults(_searchResults, keyword,
+            exact: exact);
+        final preferredSiteKey = _activeSite == null
+            ? null
+            : '${_activeSite!.subscriptionId}:${_activeSite!.key}';
+        // 精准：one card per source. 模糊：cross-source aggregation.
+        final allGroups = exact
+            ? modExactSearchGroups(filtered,
+                sourceLabelOf: (site) => site.name)
+            : WorkAggregation.aggregateSearchResults(
+                results: filtered,
+                query: keyword,
+                sourceLabelOf: (site) => site.name,
+                preferredSiteKey: preferredSiteKey,
+              );
+        final groups = _searchSiteFilterKey.isEmpty
+            ? allGroups
+            : allGroups
+                .map((g) => g.anchoredToSiteKey(_searchSiteFilterKey))
+                .whereType<AggregatedWorkGroup>()
+                .toList();
+        // Left source column counts: groups containing each source.
+        final sourceCounts = <String, (String, int)>{};
+        for (final group in allGroups) {
+          final seen = <String>{};
+          for (final source in group.sources) {
+            if (!seen.add(source.siteIdentityKey)) continue;
+            final prev = sourceCounts[source.siteIdentityKey];
+            sourceCounts[source.siteIdentityKey] =
+                (source.sourceLabel, (prev?.$2 ?? 0) + 1);
+          }
+        }
+        final sourceEntries = sourceCounts.entries.toList()
+          ..sort((a, b) {
+            final byCount = b.value.$2.compareTo(a.value.$2);
+            return byCount != 0
+                ? byCount
+                : a.value.$1.compareTo(b.value.$1);
+          });
+        final history =
+            widget.storage.getSearchHistory(forPrivate: _privateSessionUnlocked);
+        final isGridLayout = widget.storage.windowsSearchLayout != 'list';
+        final isDark = winDark(context);
+        final runnableCount =
+            _visibleSupportedSites.where(modIsSearchRunnable).length;
+        final checkedCount = _searchSelectedSiteKeys.length;
+
+        Widget modePill(String label, bool selected, VoidCallback onTap) {
+          return Material(
+            color: selected
+                ? winAccent(context).withValues(alpha: .16)
+                : (isDark
                     ? Colors.white.withValues(alpha: .06)
-                    : const Color(0x0D0F172A),
-                borderRadius: BorderRadius.circular(999),
-                border: Border.all(color: winSurfaceBorder(context)),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  _windowsSearchLayoutToggleButton(
-                    key: const ValueKey('win-search-view-grid'),
-                    icon: CupertinoIcons.square_grid_2x2,
-                    label: '海报',
-                    selected: isGridLayout,
-                    onTap: () async {
-                      if (isGridLayout) return;
-                      await widget.storage.setWindowsSearchLayout('grid');
-                      if (mounted) _updateWindowsState(() {});
-                    },
+                    : Colors.black.withValues(alpha: .04)),
+            borderRadius: BorderRadius.circular(999),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(999),
+              onTap: onTap,
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 18, vertical: 9),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(
+                    color: selected
+                        ? winAccent(context).withValues(alpha: .55)
+                        : winSurfaceBorder(context),
                   ),
-                  const SizedBox(width: 2),
-                  _windowsSearchLayoutToggleButton(
-                    key: const ValueKey('win-search-view-list'),
-                    icon: CupertinoIcons.list_bullet,
-                    label: '列表',
-                    selected: !isGridLayout,
-                    onTap: () async {
-                      if (!isGridLayout) return;
-                      await widget.storage.setWindowsSearchLayout('list');
-                      if (mounted) _updateWindowsState(() {});
-                    },
-                  ),
-                ],
+                ),
+                child: Text(label,
+                    style: TextStyle(
+                        color:
+                            selected ? winAccent(context) : winInk(context),
+                        fontSize: 14,
+                        fontWeight:
+                            selected ? FontWeight.w700 : FontWeight.w500)),
               ),
             ),
-            WinButton('清空历史', onPressed: () async {
-              await widget.storage
-                  .clearSearchHistory(forPrivate: _privateSessionUnlocked);
-              if (mounted) _updateWindowsState(() {});
-            }),
-          ]),
-          WinPanel(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-              child: Row(children: [
-                Expanded(
-                    child: TextField(
-                        key: const ValueKey('windows-search-input'),
-                        controller: _searchController,
-                        autofocus: true,
-                        textInputAction: TextInputAction.search,
-                        style: TextStyle(color: winInk(context)),
-                        decoration: const InputDecoration(
-                            hintText: '搜索影片、剧集',
-                            prefixIcon: Icon(CupertinoIcons.search),
-                            border: InputBorder.none),
-                        onSubmitted: (kw) {
-                          if (_searchController.value.isComposingRangeValid) {
-                            return;
-                          }
-                          _runGlobalSearch(kw);
-                        })),
-                WinButton('搜索',
-                    selected: true,
-                    onPressed: () => _runGlobalSearch(_searchController.text)),
-                if (!_privateSessionUnlocked &&
-                    AiLabPasscodeStore.instance.isUnlocked) ...[
-                  const SizedBox(width: 8),
-                  WinButton('AI 找片',
-                      key: const ValueKey('windows-ai-search-btn'),
-                      icon: CupertinoIcons.sparkles,
-                      onPressed: _openWindowsAiSearchDialog),
-                ],
-              ])),
-          const SizedBox(height: 14),
-          if (!_searchPerformed && history.isNotEmpty)
-            Align(
-                alignment: Alignment.centerLeft,
-                child: Wrap(spacing: 8, children: [
-                  for (final word in history)
-                    WinButton(word, onPressed: () {
-                      _searchController.text = word;
-                      _runGlobalSearch(word);
-                    })
-                ])),
-          SizedBox(
-              height: 48,
-              child: ListView(scrollDirection: Axis.horizontal, children: [
-                WinButton('全部片源',
-                    selected: _searchSiteFilterKey.isEmpty,
-                    onPressed: () =>
-                        _updateWindowsState(() => _searchSiteFilterKey = '')),
-                for (final entry in entries.entries)
-                  SizedBox(
-                      width: 170,
-                      child: Tooltip(
-                          message: entry.value.name,
-                          child: WinButton(entry.value.name,
-                              selected: entry.key == _searchSiteFilterKey,
-                              onPressed: () => _updateWindowsState(
-                                  () => _searchSiteFilterKey = entry.key)))),
-              ])),
-          if (_searching) const LinearProgressIndicator(minHeight: 2),
-          if (_searchNotices.isNotEmpty)
-            ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 120),
-                child: SingleChildScrollView(
-                    child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                      for (final entry in _searchNotices.entries)
-                        Row(children: [
-                          Expanded(
-                              child: Text(entry.value,
-                                  style: TextStyle(color: winMuted(context)))),
-                          if (_searchVerificationSites[entry.key]
-                              case final site?)
-                            SourceVerificationButton(
-                                client: widget.client,
-                                site: site,
-                                onVerified: () => _retryVerifiedSearch(site)),
-                        ]),
-                    ]))),
-          const SizedBox(height: 16),
-          Expanded(
-              child: groups.isEmpty
-                  ? Center(
+          );
+        }
+
+        Future<void> pickSources() async {
+          final sites =
+              _visibleSupportedSites.where(modIsSearchRunnable).toList();
+          final names = <String, String>{
+            for (final sub in widget.storage.getSubscriptions())
+              sub.id: sub.name,
+          };
+          final picked = await showDialog<Set<String>>(
+            context: context,
+            builder: (_) => ModSearchSourcePickerDialog(
+              sites: sites,
+              subscriptionNames: names,
+              initialSelected: _searchSelectedSiteKeys,
+            ),
+          );
+          if (picked == null || !mounted) return;
+          _updateWindowsState(() {
+            _searchSelectedSiteKeys
+              ..clear()
+              ..addAll(picked);
+          });
+          final kw = _searchController.text.trim();
+          if (kw.isNotEmpty) _runGlobalSearch(kw);
+        }
+
+        return Padding(
+            padding: EdgeInsets.fromLTRB(pad, 8, pad, 20),
+            child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _windowsHeading(
+                      _privateSessionUnlocked ? '隐私空间搜索' : '搜索',
+                      actions: [
+                        Container(
+                          padding: const EdgeInsets.all(3),
+                          decoration: BoxDecoration(
+                            color: isDark
+                                ? Colors.white.withValues(alpha: .06)
+                                : const Color(0x0D0F172A),
+                            borderRadius: BorderRadius.circular(999),
+                            border:
+                                Border.all(color: winSurfaceBorder(context)),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              _windowsSearchLayoutToggleButton(
+                                key: const ValueKey('win-search-view-grid'),
+                                icon: CupertinoIcons.square_grid_2x2,
+                                label: '海报',
+                                selected: isGridLayout,
+                                onTap: () async {
+                                  if (isGridLayout) return;
+                                  await widget.storage
+                                      .setWindowsSearchLayout('grid');
+                                  if (mounted) _updateWindowsState(() {});
+                                },
+                              ),
+                              const SizedBox(width: 2),
+                              _windowsSearchLayoutToggleButton(
+                                key: const ValueKey('win-search-view-list'),
+                                icon: CupertinoIcons.list_bullet,
+                                label: '列表',
+                                selected: !isGridLayout,
+                                onTap: () async {
+                                  if (!isGridLayout) return;
+                                  await widget.storage
+                                      .setWindowsSearchLayout('list');
+                                  if (mounted) _updateWindowsState(() {});
+                                },
+                              ),
+                            ],
+                          ),
+                        ),
+                      ]),
+                  WinPanel(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 20, vertical: 8),
+                      child: Row(children: [
+                        Expanded(
+                            child: TextField(
+                                key: const ValueKey('windows-search-input'),
+                                controller: _searchController,
+                                autofocus: true,
+                                textInputAction: TextInputAction.search,
+                                style: TextStyle(color: winInk(context)),
+                                decoration: const InputDecoration(
+                                    hintText: '搜索影片、剧集',
+                                    prefixIcon: Icon(CupertinoIcons.search),
+                                    border: InputBorder.none),
+                                onSubmitted: (kw) {
+                                  if (_searchController
+                                      .value.isComposingRangeValid) {
+                                    return;
+                                  }
+                                  _runGlobalSearch(kw);
+                                })),
+                        WinButton('搜索',
+                            selected: true,
+                            onPressed: () =>
+                                _runGlobalSearch(_searchController.text)),
+                        if (!_privateSessionUnlocked &&
+                            AiLabPasscodeStore.instance.isUnlocked) ...[
+                          const SizedBox(width: 8),
+                          WinButton('AI 找片',
+                              key: const ValueKey('windows-ai-search-btn'),
+                              icon: CupertinoIcons.sparkles,
+                              onPressed: _openWindowsAiSearchDialog),
+                        ],
+                      ])),
+                  const SizedBox(height: 14),
+                  // 模糊聚合 / 精准匹配 (instantly refilters shown results)
+                  Row(children: [
+                    modePill('模糊聚合', !exact,
+                        () => ModPrefs.setSearchExactMatch(false)),
+                    const SizedBox(width: 10),
+                    modePill('精准匹配', exact,
+                        () => ModPrefs.setSearchExactMatch(true)),
+                    const SizedBox(width: 14),
+                    Flexible(
                       child: Text(
-                          _searching
-                              ? '正在搜索已启用的片源…'
-                              : !_searchPerformed
-                                  ? '输入片名，开始查找想看的内容。'
-                                  : '没有匹配影片，试试其他关键词或片源。',
-                          style: TextStyle(color: winMuted(context))))
-                  : LayoutBuilder(
-                      builder: (context, box) => isGridLayout
-                          ? _windowsSearchPosterGrid(groups, box.maxWidth)
-                          : _windowsSearchAdaptiveList(groups, box.maxWidth),
-                    )),
-        ]));
+                        exact
+                            ? '仅保留原始完整片名完全一致的结果'
+                            : '包含关键词的结果跨源聚合去重',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style:
+                            TextStyle(color: winMuted(context), fontSize: 13),
+                      ),
+                    ),
+                  ]),
+                  const SizedBox(height: 10),
+                  // 勾选片源 / 一键全搜
+                  Row(children: [
+                    modePill(
+                        checkedCount == 0
+                            ? '勾选片源'
+                            : '勾选片源（$checkedCount）',
+                        checkedCount > 0,
+                        pickSources),
+                    const SizedBox(width: 10),
+                    modePill('一键全搜', checkedCount == 0, () {
+                      final kw = _searchController.text.trim();
+                      if (kw.isEmpty) {
+                        _updateWindowsState(
+                            () => _searchSelectedSiteKeys.clear());
+                        return;
+                      }
+                      _runGlobalSearch(kw, forceAllSites: true);
+                    }),
+                    const SizedBox(width: 14),
+                    Flexible(
+                      child: Text(
+                        checkedCount == 0
+                            ? '当前全部可用线路（$runnableCount 个）'
+                            : '已勾选 $checkedCount 个片源并发检索',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style:
+                            TextStyle(color: winMuted(context), fontSize: 13),
+                      ),
+                    ),
+                  ]),
+                  if (history.isNotEmpty) ...[
+                    const SizedBox(height: 16),
+                    Row(children: [
+                      Text('最近搜索',
+                          style: TextStyle(
+                              color: winInk(context),
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600)),
+                      const Spacer(),
+                      InkWell(
+                        onTap: () async {
+                          await widget.storage.clearSearchHistory(
+                              forPrivate: _privateSessionUnlocked);
+                          if (mounted) _updateWindowsState(() {});
+                        },
+                        child: const Text('清空',
+                            style: TextStyle(
+                                color: Color(0xFFE4572E),
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w600)),
+                      ),
+                    ]),
+                    const SizedBox(height: 10),
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      physics: const BouncingScrollPhysics(),
+                      child: Row(children: [
+                        for (final word in history) ...[
+                          modePill(word, false, () {
+                            _searchController.text = word;
+                            _runGlobalSearch(word);
+                          }),
+                          const SizedBox(width: 10),
+                        ],
+                      ]),
+                    ),
+                  ],
+                  if (_searchPerformed) ...[
+                    const SizedBox(height: 16),
+                    Row(children: [
+                      Expanded(
+                        child: Text(
+                          '${exact ? '精准匹配' : '模糊聚合'} · '
+                          '已检索 $_searchDoneSites/$_searchTotalSites 个片源 · '
+                          '命中 ${allGroups.length} 条结果'
+                          '${_searchSkippedSites > 0 ? ' · 跳过不支持 $_searchSkippedSites 个' : ''}'
+                          '${_searchStopped ? (_searchPaused ? ' · 已暂停' : ' · 已结束') : (!_searching ? ' · 检索完成' : '')}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                              color: winMuted(context), fontSize: 13.5),
+                        ),
+                      ),
+                      if (_searching) ...[
+                        modePill('暂停', false,
+                            () => _stopGlobalSearch(paused: true)),
+                        const SizedBox(width: 10),
+                        Material(
+                          color: const Color(0xFFE4572E)
+                              .withValues(alpha: .14),
+                          borderRadius: BorderRadius.circular(999),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(999),
+                            onTap: () => _stopGlobalSearch(paused: false),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 18, vertical: 9),
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(
+                                    color: const Color(0xFFE4572E)
+                                        .withValues(alpha: .5)),
+                              ),
+                              child: const Text('结束',
+                                  style: TextStyle(
+                                      color: Color(0xFFE4572E),
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w600)),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ]),
+                    if (_searching && _searchTotalSites > 0) ...[
+                      const SizedBox(height: 8),
+                      LinearProgressIndicator(
+                        minHeight: 2,
+                        value: (_searchDoneSites / _searchTotalSites)
+                            .clamp(0.0, 1.0),
+                      ),
+                    ],
+                  ],
+                  if (_searchNotices.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    ModSearchNoticeSummary(
+                      notices: _searchNotices,
+                      trailingBuilder: (key) {
+                        final site = _searchVerificationSites[key];
+                        if (site == null) return null;
+                        return SourceVerificationButton(
+                            client: widget.client,
+                            site: site,
+                            onVerified: () => _retryVerifiedSearch(site));
+                      },
+                    ),
+                  ],
+                  const SizedBox(height: 16),
+                  Expanded(
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (_searchPerformed) ...[
+                          SizedBox(
+                            width: 196,
+                            child: ListView(
+                              padding: EdgeInsets.zero,
+                              children: [
+                                _windowsSearchSourceTile(
+                                  label: '全部',
+                                  count: allGroups.length,
+                                  selected: _searchSiteFilterKey.isEmpty,
+                                  onTap: () => _updateWindowsState(
+                                      () => _searchSiteFilterKey = ''),
+                                ),
+                                for (final entry in sourceEntries)
+                                  _windowsSearchSourceTile(
+                                    label: entry.value.$1,
+                                    count: entry.value.$2,
+                                    selected:
+                                        entry.key == _searchSiteFilterKey,
+                                    onTap: () => _updateWindowsState(() =>
+                                        _searchSiteFilterKey = entry.key),
+                                  ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 20),
+                        ],
+                        Expanded(
+                          child: groups.isEmpty
+                              ? Center(
+                                  child: Text(
+                                      _searching
+                                          ? '正在搜索已启用的片源…'
+                                          : !_searchPerformed
+                                              ? '输入片名，开始查找想看的内容。'
+                                              : '没有匹配影片，试试其他关键词或片源。',
+                                      style: TextStyle(
+                                          color: winMuted(context))))
+                              : LayoutBuilder(
+                                  builder: (context, box) => isGridLayout
+                                      ? _windowsSearchPosterGrid(
+                                          groups, box.maxWidth)
+                                      : _windowsSearchAdaptiveList(
+                                          groups, box.maxWidth),
+                                ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ]));
+      },
+    );
+  }
+
+  Widget _windowsSearchSourceTile({
+    required String label,
+    required int count,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    final isDark = winDark(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Material(
+        color: selected
+            ? winAccent(context).withValues(alpha: .16)
+            : (isDark
+                ? Colors.white.withValues(alpha: .05)
+                : Colors.black.withValues(alpha: .035)),
+        borderRadius: BorderRadius.circular(14),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: onTap,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: selected
+                    ? winAccent(context).withValues(alpha: .55)
+                    : winSurfaceBorder(context),
+              ),
+            ),
+            child: Text(
+              '$label ($count)',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                  color: selected ? winAccent(context) : winInk(context),
+                  fontSize: 13.5,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   Widget _windowsSearchLayoutToggleButton({
@@ -2875,6 +3529,36 @@ extension _WindowsShell on _AdaptiveShellState {
                               ),
                             ),
                           ),
+                          // Bottom remarks badge （更新至x集 etc.)
+                          if (group.remarks.trim().isNotEmpty)
+                            Positioned(
+                              left: 8,
+                              right: 8,
+                              bottom: 8,
+                              child: Align(
+                                alignment: Alignment.bottomCenter,
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 3,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xB80B0F17),
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                  child: Text(
+                                    group.remarks.trim(),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
                         ],
                       ),
                     ),

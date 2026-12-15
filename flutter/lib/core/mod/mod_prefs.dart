@@ -79,6 +79,9 @@ class ModPrefs {
   static final badgeTitle = ValueNotifier<bool>(true);
   static final historyDedupe = ValueNotifier<bool>(true);
   static final playerWindowSize = ValueNotifier<int>(1); // 0=1024x576 1=1280x720 2=1600x900
+  static final immersiveHome = ValueNotifier<bool>(true);
+  static final immersiveDetail = ValueNotifier<bool>(true);
+  static final searchExactMatch = ValueNotifier<bool>(false);
   static bool _loaded = false;
 
   static Future<void> ensureLoaded() async {
@@ -94,6 +97,9 @@ class ModPrefs {
     badgeTitle.value = p.getBool('mod_badge_title') ?? true;
     historyDedupe.value = p.getBool('mod_history_dedupe') ?? true;
     playerWindowSize.value = p.getInt('mod_player_window_size') ?? 1;
+    immersiveHome.value = p.getBool('mod_immersive_home') ?? true;
+    immersiveDetail.value = p.getBool('mod_immersive_detail') ?? true;
+    searchExactMatch.value = p.getBool('mod_search_exact_match') ?? false;
   }
 
   static Future<void> _setBool(String k, ValueNotifier<bool> n, bool v) async {
@@ -120,6 +126,12 @@ class ModPrefs {
     await (await _p()).setInt('mod_carousel_interval', v);
   }
 
+  static Future<void> setImmersiveHome(bool v) =>
+      _setBool('mod_immersive_home', immersiveHome, v);
+  static Future<void> setImmersiveDetail(bool v) =>
+      _setBool('mod_immersive_detail', immersiveDetail, v);
+  static Future<void> setSearchExactMatch(bool v) =>
+      _setBool('mod_search_exact_match', searchExactMatch, v);
   static Future<void> setPlayerWindowSize(int v) async {
     playerWindowSize.value = v;
     await (await _p()).setInt('mod_player_window_size', v);

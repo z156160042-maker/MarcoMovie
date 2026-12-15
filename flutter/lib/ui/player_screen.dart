@@ -5840,12 +5840,41 @@ class _PlayerScreenState extends State<PlayerScreen>
       ? (_desktopWindow?.fullscreen == true ? '退出全屏' : '全屏')
       : (isLandscape ? '竖屏' : '全屏');
 
+  bool _exitingPlayerProcess = false;
+
   void _exitPlayer() {
     _cancelTransientInteractions(GestureInterruptReason.backExit);
-    if (widget.embedded) { widget.onEmbeddedClose?.call(); }
-    else if (ModalRoute.of(context)?.isCurrent == true) {
-      Navigator.of(context).maybePop();
+    if (widget.embedded) {
+      widget.onEmbeddedClose?.call();
+      return;
     }
+    if (ModalRoute.of(context)?.isCurrent != true) return;
+    final navigator = Navigator.of(context);
+    if (navigator.canPop()) {
+      navigator.maybePop();
+      return;
+    }
+    // Mod: in the independent player window this screen is the root
+    // route of a child process, so maybePop() can never pop it and
+    // 返回/关闭 looked dead. Save progress, then exit the process;
+    // the parent restores the main window when the child exits.
+    if (_isWindowsPlayerPlatform) {
+      unawaited(_exitPlayerProcess());
+    }
+  }
+
+  Future<void> _exitPlayerProcess() async {
+    if (_exitingPlayerProcess) return;
+    _exitingPlayerProcess = true;
+    try {
+      await _saveProgress(
+        immediate: true,
+        allowUnconfirmedWithPosition: true,
+      ).timeout(const Duration(seconds: 3));
+    } catch (_) {
+      // Never let a hung/failed save keep the window unclosable.
+    }
+    exit(0);
   }
 
   Future<void> _desktopEscape() async {
@@ -13157,7 +13186,11 @@ class _PlayerScreenState extends State<PlayerScreen>
                       concentric: false,
                       reduceTransparency: _storageReduceTransparency,
                     ),
-                  ] else if (_videoSpecsLabel.isNotEmpty) ...[
+                  // Mod: on Windows non-live the badge title group is
+                  // the only spec display; the specs capsule duplicated
+                  // it (4K badges + "4K 3840×2160 · HEVC · EAC3").
+                  ] else if (_videoSpecsLabel.isNotEmpty &&
+                      !(_isWindowsPlayerPlatform && !_isLiveStream)) ...[
                     SizedBox(width: 8 * scale),
                     Flexible(
                       child: AppleGlassSurface(
@@ -13211,17 +13244,36 @@ class _PlayerScreenState extends State<PlayerScreen>
                           epInfo.originalFileName.isNotEmpty
                       ? epInfo.originalFileName
                       : _currentEpisode.name;
+                  // Mod: Windows non-live subtitle keeps only the
+                  // episode marker (real SxxExx/第N集, never 待确认)
+                  // plus the source/line name — the raw file name
+                  // duplicated the badge title group above it.
+                  final windowsSlimSubtitle =
+                      _isWindowsPlayerPlatform && !_isLiveStream;
                   final parts = <String>[
-                    if (epInfo != null && !epInfo.isSpecial)
-                      epInfo.formattedSeasonEpisode
-                    else if (epInfo != null && epInfo.isSpecial)
-                      epInfo.displayLabel,
-                    if (rawFile.isNotEmpty &&
-                        (epInfo == null ||
-                            rawFile != epInfo.formattedSeasonEpisode &&
-                                rawFile != epInfo.displayLabel))
-                      rawFile,
-                    _currentLine.name,
+                    if (windowsSlimSubtitle) ...[
+                      if (epInfo != null &&
+                          epInfo.isSpecial &&
+                          epInfo.displayLabel.isNotEmpty)
+                        epInfo.displayLabel
+                      else if (epInfo != null &&
+                          _currentLine.episodes.length > 1 &&
+                          epInfo.formattedSeasonEpisode != '待确认')
+                        epInfo.formattedSeasonEpisode,
+                      if (_currentLine.name.trim().isNotEmpty)
+                        _currentLine.name.trim(),
+                    ] else ...[
+                      if (epInfo != null && !epInfo.isSpecial)
+                        epInfo.formattedSeasonEpisode
+                      else if (epInfo != null && epInfo.isSpecial)
+                        epInfo.displayLabel,
+                      if (rawFile.isNotEmpty &&
+                          (epInfo == null ||
+                              rawFile != epInfo.formattedSeasonEpisode &&
+                                  rawFile != epInfo.displayLabel))
+                        rawFile,
+                      _currentLine.name,
+                    ],
                   ];
                   return Text(
                     parts.join(' · '),

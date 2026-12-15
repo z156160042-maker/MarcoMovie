@@ -531,6 +531,52 @@ class _DesktopPlayerHudState extends State<DesktopPlayerHud> {
       );
     }
 
+    // Mod: window controls (置顶/最小化/还原/关闭) live in the bottom
+    // control row beside 全屏, not at the top-right corner.
+    List<Widget> windowControlButtons() => [
+          iconAction(
+            icon: _alwaysOnTop
+                ? CupertinoIcons.pin_fill
+                : CupertinoIcons.pin,
+            tooltip: _alwaysOnTop ? '取消置顶' : '窗口置顶',
+            highlighted: _alwaysOnTop,
+            onPressed: () async {
+              final next = !_alwaysOnTop;
+              try {
+                await windowManager.setAlwaysOnTop(next);
+              } catch (_) {}
+              if (mounted) setState(() => _alwaysOnTop = next);
+            },
+          ),
+          iconAction(
+            icon: CupertinoIcons.minus,
+            tooltip: '最小化',
+            onPressed: () async {
+              try {
+                await windowManager.minimize();
+              } catch (_) {}
+            },
+          ),
+          iconAction(
+            icon: CupertinoIcons.rectangle_on_rectangle,
+            tooltip: '还原/最大化',
+            onPressed: () async {
+              try {
+                if (await windowManager.isMaximized()) {
+                  await windowManager.restore();
+                } else {
+                  await windowManager.maximize();
+                }
+              } catch (_) {}
+            },
+          ),
+          iconAction(
+            icon: CupertinoIcons.xmark,
+            tooltip: '关闭播放器',
+            onPressed: widget.onExit,
+          ),
+        ];
+
     Widget buildVolumeControl() {
       if (!visibility.showInlineVolume || widget.onVolumeChanged == null) {
         return iconAction(
@@ -627,55 +673,6 @@ class _DesktopPlayerHudState extends State<DesktopPlayerHud> {
               ),
             ),
           ),
-          // Yumilo-style window controls: 置顶/最小化/还原/关闭.
-          if (!widget.embedded)
-            Positioned(
-              right: 16,
-              top: 12 + widget.topSafeInset,
-              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                iconAction(
-                  icon: _alwaysOnTop
-                      ? CupertinoIcons.pin_fill
-                      : CupertinoIcons.pin,
-                  tooltip: _alwaysOnTop ? '取消置顶' : '窗口置顶',
-                  highlighted: _alwaysOnTop,
-                  onPressed: () async {
-                    final next = !_alwaysOnTop;
-                    try {
-                      await windowManager.setAlwaysOnTop(next);
-                    } catch (_) {}
-                    if (mounted) setState(() => _alwaysOnTop = next);
-                  },
-                ),
-                iconAction(
-                  icon: CupertinoIcons.minus,
-                  tooltip: '最小化',
-                  onPressed: () async {
-                    try {
-                      await windowManager.minimize();
-                    } catch (_) {}
-                  },
-                ),
-                iconAction(
-                  icon: CupertinoIcons.rectangle_on_rectangle,
-                  tooltip: '还原/最大化',
-                  onPressed: () async {
-                    try {
-                      if (await windowManager.isMaximized()) {
-                        await windowManager.restore();
-                      } else {
-                        await windowManager.maximize();
-                      }
-                    } catch (_) {}
-                  },
-                ),
-                iconAction(
-                  icon: CupertinoIcons.xmark,
-                  tooltip: '关闭播放器',
-                  onPressed: widget.onExit,
-                ),
-              ]),
-            ),
           // Center canvas transport controls: Rewind 15s, Play/Pause, Forward 15s
           Positioned.fill(
             child: Center(
@@ -848,6 +845,8 @@ class _DesktopPlayerHudState extends State<DesktopPlayerHud> {
                                 widget.isFullscreen ? '退出全屏 (F)' : '全屏 (F)',
                             onPressed: widget.onToggleExpand,
                           ),
+                          // Mod: 置顶/最小化/还原/关闭 beside 全屏.
+                          if (!widget.embedded) ...windowControlButtons(),
                         ],
                       ),
                     ],

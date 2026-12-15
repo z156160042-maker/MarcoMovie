@@ -10,6 +10,7 @@ import 'dart:math' as math;
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import '../../core/curated_discovery.dart';
+import '../../core/mod/manual_match_store.dart';
 import '../../core/mod/mod_prefs.dart';
 import '../../core/mod/tmdb_client.dart';
 import '../../core/models.dart';
@@ -136,17 +137,39 @@ Widget _poster(BuildContext context, CmsVideo v,
 // Hero carousel
 // ---------------------------------------------------------------------
 
+class _HeroInfo {
+  final String backdrop;
+  final String logo;
+  final double rating;
+  final String year;
+  final String overview;
+  final String typeLabel;
+  const _HeroInfo({
+    this.backdrop = '',
+    this.logo = '',
+    this.rating = 0,
+    this.year = '',
+    this.overview = '',
+    this.typeLabel = '',
+  });
+}
+
 class ModHomeCarousel extends StatefulWidget {
   /// Preferred items (current source recommendations). When empty, the
   /// carousel falls back to live curated trending items.
   final List<CmsVideo> items;
   final ModHomeOpenVideo onOpenSourceVideo;
   final ModHomeOpenVideo onOpenCuratedVideo;
+
+  /// Immersive mode: full-bleed hero to the window top, no card radius
+  /// or margins, bottom gradient fading into the page background.
+  final bool immersive;
   const ModHomeCarousel({
     super.key,
     required this.items,
     required this.onOpenSourceVideo,
     required this.onOpenCuratedVideo,
+    this.immersive = false,
   });
   @override
   State<ModHomeCarousel> createState() => _ModHomeCarouselState();
@@ -158,7 +181,7 @@ class _ModHomeCarouselState extends State<ModHomeCarousel> {
   int _index = 0;
   int _offset = 0;
   bool _hover = false;
-  final Map<String, String> _backdropCache = {};
+  final Map<String, _HeroInfo> _heroCache = {};
 
   List<CmsVideo> get _items {
     final src = widget.items.take(8).toList();
@@ -213,27 +236,68 @@ class _ModHomeCarouselState extends State<ModHomeCarousel> {
     super.dispose();
   }
 
-  /// TMDB backdrop original (uncropped); falls back to the curated
-  /// landscape still, then the poster. Resolved lazily per title.
-  Future<String> _backdropFor(CmsVideo v) async {
+  /// Hero artwork + metadata: manual TMDB match first, then TMDB
+  /// search, then the curated landscape still / poster. Clearlogo is
+  /// preferred for the big title; rating/overview fall back to the
+  /// video's own fields. Resolved lazily per title and cached.
+  Future<_HeroInfo> _heroFor(CmsVideo v) async {
     final key = '${v.id}|${v.title}';
-    final hit = _backdropCache[key];
+    final hit = _heroCache[key];
     if (hit != null) return hit;
-    var url = v.backdrop.trim();
-    if (url.isEmpty) {
-      try {
+    var backdrop = v.backdrop.trim();
+    var logo = v.clearLogo.trim();
+    var rating = v.doubanScore ?? 0;
+    var year = v.year.trim();
+    var overview = v.description.trim();
+    var typeLabel = '';
+    try {
+      final match = await ManualMatchStore.lookup(title: v.title);
+      TmdbSearchHit? tmdb;
+      if (match != null) {
+        if (backdrop.isEmpty) backdrop = match.backdropUrl.trim();
+        if (year.isEmpty) year = match.year.trim();
+        typeLabel = match.mediaType == 'movie' ? '电影' : '剧集';
+        if (logo.isEmpty) {
+          logo = await TmdbClient.clearLogo(match.tmdbId, match.mediaType);
+        }
+      }
+      if (backdrop.isEmpty || logo.isEmpty || overview.isEmpty) {
         final hits = await TmdbClient.search(v.title);
         for (final h in hits) {
-          if (h.backdropUrl.isNotEmpty) {
-            url = h.backdropUrl.replaceFirst('/w1280/', '/original/');
+          if (h.title.trim() == v.title.trim()) {
+            tmdb = h;
             break;
           }
         }
-      } catch (_) {}
-    }
-    if (url.isEmpty) url = CuratedDiscoveryService.backdropFor(v);
-    _backdropCache[key] = url;
-    return url;
+        tmdb ??= hits.where((h) => h.backdropUrl.isNotEmpty).firstOrNull;
+        final found = tmdb;
+        if (found != null) {
+          if (backdrop.isEmpty && found.backdropUrl.isNotEmpty) {
+            backdrop = found.backdropUrl.replaceFirst('/w1280/', '/original/');
+          }
+          if (rating <= 0) rating = found.voteAverage;
+          if (year.isEmpty) year = found.year;
+          if (overview.isEmpty) overview = found.overview.trim();
+          if (typeLabel.isEmpty) {
+            typeLabel = found.mediaType == 'movie' ? '电影' : '剧集';
+          }
+          if (logo.isEmpty) {
+            logo = await TmdbClient.clearLogo(found.id, found.mediaType);
+          }
+        }
+      }
+    } catch (_) {}
+    if (backdrop.isEmpty) backdrop = CuratedDiscoveryService.backdropFor(v);
+    final info = _HeroInfo(
+      backdrop: backdrop,
+      logo: logo,
+      rating: rating,
+      year: year,
+      overview: overview,
+      typeLabel: typeLabel,
+    );
+    _heroCache[key] = info;
+    return info;
   }
 
   @override
@@ -243,12 +307,15 @@ class _ModHomeCarouselState extends State<ModHomeCarousel> {
     if (items.isEmpty) return const SizedBox.shrink();
     if (_index >= items.length) _index = 0;
     return LayoutBuilder(builder: (context, box) {
-      final height = (box.maxWidth * 0.42).clamp(360.0, 540.0);
+      final immersive = widget.immersive;
+      final height = immersive
+          ? (MediaQuery.sizeOf(context).height * 0.62).clamp(420.0, 780.0)
+          : (box.maxWidth * 0.42).clamp(360.0, 540.0);
       return MouseRegion(
         onEnter: (_) => _hover = true,
         onExit: (_) => _hover = false,
         child: ClipRRect(
-          borderRadius: BorderRadius.circular(26),
+          borderRadius: BorderRadius.circular(immersive ? 0 : 26),
           child: SizedBox(
             height: height,
             child: Stack(children: [
@@ -256,27 +323,35 @@ class _ModHomeCarouselState extends State<ModHomeCarousel> {
                 controller: _page,
                 itemCount: items.length,
                 onPageChanged: (i) => setState(() => _index = i),
-                itemBuilder: (context, i) => _slide(items[i]),
+                itemBuilder: (context, i) =>
+                    immersive ? _immersiveSlide(items[i]) : _slide(items[i]),
               ),
               if (items.length > 1) ...[
+                if (!immersive) ...[
+                  Positioned(
+                    left: 18,
+                    top: 0,
+                    bottom: 0,
+                    child:
+                        Center(child: _arrow(CupertinoIcons.chevron_left, -1)),
+                  ),
+                  Positioned(
+                    right: 18,
+                    top: 0,
+                    bottom: 0,
+                    child: Center(
+                        child: _arrow(CupertinoIcons.chevron_right, 1)),
+                  ),
+                ],
                 Positioned(
-                  left: 18,
-                  top: 0,
-                  bottom: 0,
-                  child: Center(child: _arrow(CupertinoIcons.chevron_left, -1)),
-                ),
-                Positioned(
-                  right: 18,
-                  top: 0,
-                  bottom: 0,
-                  child:
-                      Center(child: _arrow(CupertinoIcons.chevron_right, 1)),
-                ),
-                Positioned(
-                  right: 22,
-                  bottom: 14,
+                  right: immersive ? 32 : 22,
+                  bottom: immersive ? 22 : 14,
                   child: Material(
-                    color: Colors.black.withValues(alpha: .38),
+                    color: immersive
+                        ? (winDark(context)
+                            ? Colors.white.withValues(alpha: .14)
+                            : Colors.white.withValues(alpha: .72))
+                        : Colors.black.withValues(alpha: .38),
                     borderRadius: BorderRadius.circular(999),
                     child: InkWell(
                       borderRadius: BorderRadius.circular(999),
@@ -284,16 +359,21 @@ class _ModHomeCarouselState extends State<ModHomeCarousel> {
                         _offset += 4;
                         _index = 0;
                       }),
-                      child: const Padding(
-                        padding:
-                            EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 14, vertical: 7),
                         child: Row(mainAxisSize: MainAxisSize.min, children: [
                           Icon(CupertinoIcons.arrow_2_circlepath,
-                              color: Colors.white, size: 14),
-                          SizedBox(width: 6),
+                              color: immersive && !winDark(context)
+                                  ? const Color(0xFF18212F)
+                                  : Colors.white,
+                              size: 14),
+                          const SizedBox(width: 6),
                           Text('换一批',
                               style: TextStyle(
-                                  color: Colors.white,
+                                  color: immersive && !winDark(context)
+                                      ? const Color(0xFF18212F)
+                                      : Colors.white,
                                   fontSize: 12.5,
                                   fontWeight: FontWeight.w600)),
                         ]),
@@ -304,7 +384,7 @@ class _ModHomeCarouselState extends State<ModHomeCarousel> {
                 Positioned(
                   left: 0,
                   right: 0,
-                  bottom: 16,
+                  bottom: immersive ? 26 : 16,
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
@@ -319,9 +399,14 @@ class _ModHomeCarouselState extends State<ModHomeCarousel> {
                             width: i == _index ? 22 : 7,
                             height: 7,
                             decoration: BoxDecoration(
-                              color: i == _index
-                                  ? Colors.white
-                                  : Colors.white.withValues(alpha: .45),
+                              color: immersive && !winDark(context)
+                                  ? (i == _index
+                                      ? const Color(0xFF18212F)
+                                      : const Color(0xFF18212F)
+                                          .withValues(alpha: .28))
+                                  : (i == _index
+                                      ? Colors.white
+                                      : Colors.white.withValues(alpha: .45)),
                               borderRadius: BorderRadius.circular(999),
                             ),
                           ),
@@ -360,10 +445,11 @@ class _ModHomeCarouselState extends State<ModHomeCarousel> {
 
   Widget _slide(CmsVideo v) {
     final meta = _metaLabel(v);
-    return FutureBuilder<String>(
-      future: _backdropFor(v),
+    return FutureBuilder<_HeroInfo>(
+      future: _heroFor(v),
       builder: (context, snap) {
-        final url = snap.data ?? CuratedDiscoveryService.backdropFor(v);
+        final url =
+            snap.data?.backdrop ?? CuratedDiscoveryService.backdropFor(v);
         return Stack(fit: StackFit.expand, children: [
           const ColoredBox(color: Color(0xFF10141C)),
           // Yumilo-style hero: TMDB backdrop landscape frame fills the
@@ -484,6 +570,157 @@ class _ModHomeCarouselState extends State<ModHomeCarousel> {
       },
     );
   }
+
+  /// Immersive slide: full-bleed backdrop, clearlogo (or big title)
+  /// bottom-left, rating · year · type, two-line synopsis, and a bottom
+  /// gradient that fades into the page background. Tap opens the title.
+  Widget _immersiveSlide(CmsVideo v) {
+    final dark = winDark(context);
+    final fade = dark ? const Color(0xFF0E1116) : const Color(0xFFF4F6F9);
+    return FutureBuilder<_HeroInfo>(
+      future: _heroFor(v),
+      builder: (context, snap) {
+        final info = snap.data ?? const _HeroInfo();
+        final url = info.backdrop.isNotEmpty
+            ? info.backdrop
+            : CuratedDiscoveryService.backdropFor(v);
+        final genre = CuratedDiscoveryService.genreFor(v);
+        final metaParts = <String>[
+          if (info.year.isNotEmpty) info.year,
+          if (info.typeLabel.isNotEmpty) info.typeLabel,
+          if (genre.isNotEmpty) genre,
+          if (v.area.trim().isNotEmpty && genre.isEmpty) v.area.trim(),
+        ];
+        return GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => _fromCurated
+              ? widget.onOpenCuratedVideo(v)
+              : widget.onOpenSourceVideo(v),
+          child: Stack(fit: StackFit.expand, children: [
+            const ColoredBox(color: Color(0xFF10141C)),
+            if (url.isNotEmpty)
+              PosterImage(
+                url: url,
+                title: v.title,
+                fit: BoxFit.cover,
+                alignment:
+                    url == v.poster ? Alignment.topCenter : Alignment.center,
+                placeholder: const ColoredBox(color: Color(0xFF10141C)),
+              ),
+            // Top scrim so the floating glass top bar stays legible.
+            const DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [Color(0x59000000), Color(0x00000000)],
+                  stops: [0.0, 0.28],
+                ),
+              ),
+            ),
+            // Bottom fade into the page background.
+            DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    fade.withValues(alpha: 0),
+                    fade.withValues(alpha: .55),
+                    fade,
+                  ],
+                  stops: const [0.52, 0.8, 1.0],
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(44, 96, 44, 58),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  if (info.logo.isNotEmpty)
+                    ConstrainedBox(
+                      constraints:
+                          const BoxConstraints(maxWidth: 460, maxHeight: 120),
+                      child: Image.network(
+                        info.logo,
+                        fit: BoxFit.contain,
+                        alignment: Alignment.bottomLeft,
+                        errorBuilder: (_, __, ___) => _immersiveTitle(v),
+                      ),
+                    )
+                  else
+                    _immersiveTitle(v),
+                  const SizedBox(height: 14),
+                  Row(mainAxisSize: MainAxisSize.min, children: [
+                    if (info.rating > 0) ...[
+                      const Icon(CupertinoIcons.star_fill,
+                          color: Color(0xFFFFB020), size: 15),
+                      const SizedBox(width: 5),
+                      Text(info.rating.toStringAsFixed(1),
+                          style: TextStyle(
+                              color: dark
+                                  ? const Color(0xFFFFC24B)
+                                  : const Color(0xFFB45309),
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700)),
+                      if (metaParts.isNotEmpty)
+                        Text('  ·  ',
+                            style: TextStyle(
+                                color: winMuted(context), fontSize: 14)),
+                    ],
+                    if (metaParts.isNotEmpty)
+                      Flexible(
+                        child: Text(metaParts.join(' · '),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                                color: winMuted(context), fontSize: 14.5)),
+                      ),
+                  ]),
+                  if (info.overview.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 640),
+                      child: Text(
+                        info.overview,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            color: winMuted(context),
+                            fontSize: 14,
+                            height: 1.5),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ]),
+        );
+      },
+    );
+  }
+
+  Widget _immersiveTitle(CmsVideo v) {
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 720),
+      child: Text(
+        v.title,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(
+          color: Colors.white,
+          fontSize: 58,
+          height: 1.12,
+          letterSpacing: -0.5,
+          fontWeight: FontWeight.w800,
+          shadows: [Shadow(color: Colors.black54, blurRadius: 22)],
+        ),
+      ),
+    );
+  }
 }
 
 // ---------------------------------------------------------------------
@@ -496,6 +733,11 @@ class ModHomeSections extends StatefulWidget {
   final List<CmsVideo> sourceVideos;
   final VoidCallback onOpenSettings;
   final VoidCallback onBrowseAll;
+
+  /// Immersive home: category tag row on top, and this widget （继续观看）
+  /// slotted between the tags and the shelves.
+  final bool showTags;
+  final Widget? betweenTagsAndSections;
   const ModHomeSections({
     super.key,
     required this.onOpenCuratedVideo,
@@ -503,12 +745,106 @@ class ModHomeSections extends StatefulWidget {
     required this.sourceVideos,
     required this.onOpenSettings,
     required this.onBrowseAll,
+    this.showTags = false,
+    this.betweenTagsAndSections,
   });
   @override
   State<ModHomeSections> createState() => _ModHomeSectionsState();
 }
 
 class _ModHomeSectionsState extends State<ModHomeSections> {
+  /// Selected curated module id from the tag row; '' = all shelves.
+  String _selectedModule = '';
+
+  /// Tag labels for the curated modules that actually have live data.
+  static const _tagLabels = <String, String>{
+    'weekly_trending': '本周趋势',
+    'cn_hot': '近期热榜',
+    'cn_variety': '热门综艺',
+    'douban_top': '豆瓣高分',
+    'rotten_tomatoes': '烂番茄',
+    'disney': '迪士尼',
+    'marvel': '漫威',
+    'dc': 'DC',
+  };
+
+  Widget? _tagRow() {
+    final tags = <(String, String)>[
+      for (final entry in _tagLabels.entries)
+        if (_liveItems(entry.key).isNotEmpty) (entry.key, entry.value),
+    ];
+    if (tags.isEmpty) return null;
+    Widget chip(String id, String label) {
+      final selected = _selectedModule == id;
+      return Padding(
+        padding: const EdgeInsets.only(right: 10),
+        child: Material(
+          color: selected
+              ? winAccent(context).withValues(alpha: .16)
+              : (winDark(context)
+                  ? Colors.white.withValues(alpha: .06)
+                  : Colors.black.withValues(alpha: .04)),
+          borderRadius: BorderRadius.circular(999),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(999),
+            onTap: () => setState(() => _selectedModule = id),
+            child: Container(
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(
+                  color: selected
+                      ? winAccent(context).withValues(alpha: .55)
+                      : winSurfaceBorder(context),
+                ),
+              ),
+              child: Text(label,
+                  style: TextStyle(
+                      color: selected ? winAccent(context) : winInk(context),
+                      fontSize: 13.5,
+                      fontWeight:
+                          selected ? FontWeight.w700 : FontWeight.w500)),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 18, bottom: 4),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        physics: const BouncingScrollPhysics(),
+        child: Row(children: [
+          chip('', '全部'),
+          for (final tag in tags) chip(tag.$1, tag.$2),
+        ]),
+      ),
+    );
+  }
+
+  /// Selected tag: that module's poster grid replaces the shelves.
+  Widget? _selectedGrid() {
+    if (_selectedModule.isEmpty) return null;
+    final items = _liveItems(_selectedModule);
+    if (items.isEmpty) return null;
+    final title = _tagLabels[_selectedModule] ?? _selectedModule;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      _header(title, onAll: () => _openCollection(title, items)),
+      LayoutBuilder(builder: (context, box) {
+        final columns = (box.maxWidth / 170).floor().clamp(3, 10);
+        final w = (box.maxWidth - (columns - 1) * 18) / columns;
+        return Wrap(spacing: 18, runSpacing: 20, children: [
+          for (var i = 0; i < items.length; i++)
+            _Entrance(
+              index: i,
+              child: _posterCard(items[i], rank: i + 1, width: w),
+            ),
+        ]);
+      }),
+    ]);
+  }
 
   @override
   void initState() {
@@ -1257,6 +1593,7 @@ class _ModHomeSectionsState extends State<ModHomeSections> {
 
   @override
   Widget build(BuildContext context) {
+    final selected = widget.showTags ? _selectedGrid() : null;
     final sections = <Widget?>[
       _widescreen(),
       _editorial(),
@@ -1267,7 +1604,13 @@ class _ModHomeSectionsState extends State<ModHomeSections> {
     ].whereType<Widget>().toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
-      children: sections,
+      children: [
+        if (widget.showTags) ...[
+          if (_tagRow() case final tags?) tags,
+          if (widget.betweenTagsAndSections case final between?) between,
+        ],
+        if (selected != null) selected else ...sections,
+      ],
     );
   }
 }

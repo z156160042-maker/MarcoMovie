@@ -27,6 +27,17 @@ extension _WindowsDetail on _DetailScreenState {
   }
 
   Widget _buildWindowsDetail(BuildContext context) {
+    // Mod: phone-style immersive detail, toggleable in settings
+    // (ModPrefs.immersiveDetail); off = legacy layout below.
+    return ValueListenableBuilder<bool>(
+      valueListenable: ModPrefs.immersiveDetail,
+      builder: (context, immersive, _) => immersive
+          ? _buildImmersiveWindowsDetail(context)
+          : _buildLegacyWindowsDetail(context),
+    );
+  }
+
+  Widget _buildLegacyWindowsDetail(BuildContext context) {
     final saved = _findBookmark();
     final bookmark = _video.lines.isNotEmpty &&
             saved?.line ==
@@ -1746,4 +1757,1411 @@ extension _WindowsDetail on _DetailScreenState {
       }
     }
   }
+
+  // ---- Mod: phone-style immersive detail (图5/图6 layout) ----
+  // Full-bleed backdrop, clearlogo, TMDB/豆瓣 rating, source capsule,
+  // big white continue capsule + glass icon group, synopsis block,
+  // underline line tabs, number chips + still cards, cast, 猜你喜欢,
+  // album. All actions reuse the existing detail wiring.
+
+  WatchHistoryEntry? _immersiveBookmark() {
+    final saved = _findBookmark();
+    return _video.lines.isNotEmpty &&
+            saved?.line ==
+                _video
+                    .lines[_selectedLine.clamp(0, _video.lines.length - 1)].name
+        ? saved
+        : null;
+  }
+
+  String _bookmarkEpisodeLabel(WatchHistoryEntry bookmark) {
+    final ep = SeasonEpisodeParser.parse(bookmark.episode).episode;
+    if (ep != null) return '第$ep集';
+    if (bookmark.index >= 0 && _video.lines.any((l) => l.episodes.length > 1)) {
+      return '第${bookmark.index + 1}集';
+    }
+    return bookmark.episode;
+  }
+
+  Widget _buildImmersiveWindowsDetail(BuildContext context) {
+    final bookmark = _immersiveBookmark();
+    final hasCastSection =
+        _video.actor.trim().isNotEmpty || _publicLookupTitle.trim().isNotEmpty;
+    final synopsis = _cleanWindowsSynopsis(_effectiveSeriesSynopsis());
+    final episodeNames = <String>[
+      if (_video.lines.isNotEmpty)
+        for (final ep in _video.lines.first.episodes.take(3)) ep.name,
+    ];
+
+    return Scaffold(
+      backgroundColor: _cinemaCanvas,
+      body: ColoredBox(
+        color: _cinemaCanvas,
+        child: LayoutBuilder(
+          builder: (context, box) {
+            final pad =
+                box.maxWidth >= 1100 ? 40.0 : (box.maxWidth >= 820 ? 28.0 : 20.0);
+            final topInset = MediaQuery.paddingOf(context).top;
+            return Stack(
+              children: [
+                ListView(
+                  key: const ValueKey('windows-detail-immersive'),
+                  padding: const EdgeInsets.only(bottom: 56),
+                  children: [
+                    _immersiveHero(
+                      context,
+                      box: box,
+                      pad: pad,
+                      topInset: topInset,
+                      bookmark: bookmark,
+                      episodeNames: episodeNames,
+                    ),
+                    Padding(
+                      padding: EdgeInsets.fromLTRB(pad, 6, pad, 0),
+                      child: Column(
+                        key: const ValueKey('windows-detail-controls-bar'),
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (synopsis.isNotEmpty)
+                            ConstrainedBox(
+                              constraints:
+                                  const BoxConstraints(maxWidth: 860),
+                              child: ModSynopsisBlock(
+                                text: synopsis,
+                                title: _video.title,
+                              ),
+                            ),
+                          if (_loading)
+                            const Padding(
+                              padding: EdgeInsets.only(top: 14),
+                              child: LinearProgressIndicator(
+                                minHeight: 2,
+                                color: Color(0xFF4C9AFF),
+                                backgroundColor: Color(0x22FFFFFF),
+                              ),
+                            ),
+                          if (_error != null)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 14),
+                              child:
+                                  WinPanel(dark: true, child: _buildDetailError()),
+                            ),
+                          if (_video.sourceWarnings.isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 14),
+                              child: WinPanel(
+                                  dark: true,
+                                  child: _buildSourceWarningsSection()),
+                            ),
+                          const SizedBox(height: 18),
+                          _immersiveEpisodesSection(bookmark),
+                          if (hasCastSection)
+                            CastAvatarSection(
+                              title: _effectiveLookupTitle.isNotEmpty
+                                  ? _effectiveLookupTitle
+                                  : _video.title,
+                              actorRaw: _video.actor,
+                              year: _effectiveLookupYear,
+                              doubanId: _effectiveDoubanId,
+                              wantMotionComic: _effectiveWantMotionComic,
+                              forceDark: true,
+                              allowExternalLookup:
+                                  !_activeSite.isEffectivelyPrivate,
+                              padding: EdgeInsets.zero,
+                              containerMargin: const EdgeInsets.only(top: 30),
+                            ),
+                          const SizedBox(height: 30),
+                          ModRecommendationsSection(
+                            title: _video.title,
+                            episodeName: episodeNames.isNotEmpty
+                                ? episodeNames.first
+                                : '',
+                            onTapHit: _openRecommendation,
+                          ),
+                          const SizedBox(height: 30),
+                          ModAlbumSection(
+                            title: _video.title,
+                            episodeNames: episodeNames,
+                            onArtChanged: () {
+                              if (mounted) _updateWindowsState(() {});
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                Positioned(
+                  top: topInset + 14,
+                  left: pad,
+                  child: _windowsFloatingGlassButton(
+                    label: '返回',
+                    icon: CupertinoIcons.back,
+                    onPressed: () => Navigator.of(context).pop(),
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _immersiveHero(
+    BuildContext context, {
+    required BoxConstraints box,
+    required double pad,
+    required double topInset,
+    required WatchHistoryEntry? bookmark,
+    required List<String> episodeNames,
+  }) {
+    final hasLines = !_loading && _video.lines.any((l) => l.episodes.isNotEmpty);
+    final unifiedSlots = _unifiedEpisodeSlots();
+    final hasAnyPlayable = hasLines || unifiedSlots.isNotEmpty;
+    final activeLine = hasLines
+        ? _video.lines[_selectedLine.clamp(0, _video.lines.length - 1)]
+        : null;
+    final douban = _effectiveDoubanScore();
+    final quality = activeLine == null || OhosRuntime.isOhos
+        ? ''
+        : MediaBadges.formatDotJoined(_specBadgesForLineOnly(activeLine),
+            maxBadges: 2);
+    final isSeries = _video.tag.contains('电影')
+        ? false
+        : (_video.tag.contains('剧') ||
+            _video.lines.any((l) => l.episodes.length > 1));
+    final metaParts = <String>[
+      isSeries ? '剧集' : '电影',
+      if (_effectiveLookupYear.isNotEmpty) _effectiveLookupYear,
+      if (_video.area.trim().isNotEmpty) _video.area.trim(),
+    ];
+    final resumeBookmark =
+        (bookmark != null && bookmark.resumePosition > 0) ? bookmark : null;
+    final resume = resumeBookmark != null;
+
+    final content = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        ModClearLogoTitle(
+          title: _video.title,
+          episodeName: episodeNames.isNotEmpty ? episodeNames.first : '',
+          sourceClearLogo: _video.clearLogo,
+          logoHeight: box.maxWidth < 820 ? 64 : 88,
+          fontSize: box.maxWidth < 820 ? 30 : 40,
+        ),
+        const SizedBox(height: 16),
+        Wrap(
+          spacing: 14,
+          runSpacing: 10,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            ModTmdbRating(
+              title: _video.title,
+              episodeName: episodeNames.isNotEmpty ? episodeNames.first : '',
+              fallback: (douban != null && douban >= 2 && douban <= 10)
+                  ? Text(
+                      '豆瓣 ${douban.toStringAsFixed(1)}',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 17,
+                        fontWeight: FontWeight.w700,
+                        shadows: [
+                          Shadow(color: Color(0x99000000), blurRadius: 10)
+                        ],
+                      ),
+                    )
+                  : const SizedBox.shrink(),
+            ),
+            // 来源胶囊：站点名 · 画质，点击换源。
+            Tooltip(
+              message: _aggregatedSources.length > 1
+                  ? '${_activeSite.name}（已聚合 ${_aggregatedSources.length} 个来源，点击换源）'
+                  : '${_activeSite.name}（点击换源）',
+              child: InkWell(
+                onTap: _showSourcePickerSheet,
+                borderRadius: BorderRadius.circular(999),
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.38),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: Colors.white24),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 260),
+                        child: Text(
+                          quality.isEmpty
+                              ? _activeSite.name
+                              : '${_activeSite.name} · $quality',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      const Icon(CupertinoIcons.chevron_down,
+                          color: Colors.white70, size: 14),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            Text(
+              metaParts.join(' · '),
+              style: const TextStyle(
+                color: Color(0xE6FFFFFF),
+                fontSize: 15,
+                fontWeight: FontWeight.w500,
+                shadows: [Shadow(color: Color(0x99000000), blurRadius: 10)],
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 22),
+        Wrap(
+          spacing: 16,
+          runSpacing: 12,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            // 继续播放大白胶囊（集数 · 进度）。
+            InkWell(
+              onTap: hasLines
+                  ? () => _playPrimaryAction(bookmark)
+                  : (unifiedSlots.isNotEmpty
+                      ? () => _openPlayerForOffer(
+                            unifiedSlots.first.preferredOffer(
+                              preferredSiteKey: _activeSite.key,
+                            ),
+                          )
+                      : (_loading ? null : _searchOtherSources)),
+              borderRadius: BorderRadius.circular(999),
+              child: Container(
+                constraints: const BoxConstraints(minWidth: 250),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 30, vertical: 14),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.94),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(CupertinoIcons.play_fill,
+                        color: Color(0xFF0E131D), size: 20),
+                    const SizedBox(width: 12),
+                    Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          hasAnyPlayable
+                              ? (resume ? '继续播放' : '立即播放')
+                              : (_loading ? '加载片源中…' : '搜索其他片源'),
+                          style: const TextStyle(
+                            color: Color(0xFF0E131D),
+                            fontSize: 18,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        if (resumeBookmark != null)
+                          Text(
+                            '${_bookmarkEpisodeLabel(resumeBookmark)} · '
+                            '${_formatBookmarkTime(resumeBookmark.resumePosition)}',
+                            style: const TextStyle(
+                              color: Color(0x990E131D),
+                              fontSize: 13,
+                            ),
+                          )
+                        else if (activeLine != null)
+                          Text(
+                            activeLine.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Color(0x990E131D),
+                              fontSize: 13,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            // 历史 / 下载 / 收藏玻璃图标组。
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: Colors.black.withValues(alpha: 0.38),
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(color: Colors.white24),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _immersiveGlassIcon(
+                    icon: CupertinoIcons.clock,
+                    tooltip: '观看历史',
+                    onPressed: _showWatchHistoryDialog,
+                  ),
+                  _immersiveGlassIcon(
+                    icon: CupertinoIcons.arrow_down_to_line,
+                    tooltip: '下载',
+                    onPressed: _showDownloadSheet,
+                  ),
+                  _immersiveGlassIcon(
+                    icon: _isFavorite
+                        ? CupertinoIcons.heart_fill
+                        : CupertinoIcons.heart,
+                    tooltip: _isFavorite ? '已收藏' : '收藏',
+                    active: _isFavorite,
+                    onPressed: () async {
+                      final value = await widget.storage
+                          .toggleFavorite(_activeSite, _video);
+                      if (mounted) {
+                        _updateWindowsState(() => _isFavorite = value);
+                      }
+                    },
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        if (resumeBookmark != null) ...[
+          const SizedBox(height: 12),
+          Text(
+            '已观看 [${_bookmarkEpisodeLabel(resumeBookmark)}] 至 '
+            '${_formatBookmarkTime(resumeBookmark.resumePosition)}'
+            '${resumeBookmark.line.isNotEmpty ? ' · 线路：${resumeBookmark.line}' : ''}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(color: Color(0xB8FFFFFF), fontSize: 13),
+          ),
+        ],
+        const SizedBox(height: 16),
+        // 手动匹配 / 本季头图 / 网盘账号（+刮削匹配）小胶囊行。
+        Wrap(
+          spacing: 10,
+          runSpacing: 8,
+          children: [
+            _windowsHeroPillAction(
+              label: '手动匹配',
+              icon: CupertinoIcons.search,
+              onPressed: _immersiveManualMatch,
+            ),
+            _windowsHeroPillAction(
+              label: '本季头图',
+              icon: CupertinoIcons.photo,
+              onPressed: _immersiveSeasonArt,
+            ),
+            _windowsHeroPillAction(
+              label: '网盘账号',
+              icon: CupertinoIcons.cloud,
+              onPressed: () => showNetdiskAccountSheet(
+                context,
+                widget.storage,
+                onChanged: () {
+                  if (mounted) _updateWindowsState(() {});
+                },
+              ),
+            ),
+            if (!_activeSite.isEffectivelyPrivate)
+              _windowsHeroPillAction(
+                label: (_scrapeOverride != null &&
+                        (_scrapeOverride!.hasWorkBinding ||
+                            _scrapeOverride!.hasEpisodeCalibration))
+                    ? '刮削匹配 · 已校准'
+                    : '刮削匹配',
+                icon: CupertinoIcons.sparkles,
+                active: _scrapeOverride != null &&
+                    (_scrapeOverride!.hasWorkBinding ||
+                        _scrapeOverride!.hasEpisodeCalibration),
+                onPressed: () => _openSeriesScrapeSheet(initialTab: 0),
+              ),
+          ],
+        ),
+      ],
+    );
+
+    return Container(
+      constraints: BoxConstraints(
+        minHeight: (box.maxHeight * 0.72).clamp(430.0, 760.0).toDouble(),
+      ),
+      child: Stack(
+        children: [
+          Positioned.fill(
+            key: _transitionPosterKey,
+            child: ModSeasonEnrichment(
+              title: _video.title,
+              episodeNames: episodeNames,
+              builder: (context, match, season, seasonNumber, artUrl) =>
+                  LandscapePosterImage(
+                key: const ValueKey('windows-detail-poster'),
+                url: artUrl.isNotEmpty ? artUrl : _effectivePosterUrl,
+                title: _effectiveLookupTitle,
+                year: _effectiveLookupYear,
+                preferredBackdropUrl: _effectiveBackdropUrl,
+                preferredDoubanId: _effectiveDoubanId,
+                preferredDoubanIsTv: _effectiveDoubanIsTv,
+                wantMotionComic: _effectiveWantMotionComic,
+                allowExternalLookup: !_activeSite.isEffectivelyPrivate,
+                fit: BoxFit.cover,
+                alignment: Alignment.topCenter,
+                blurPortraitFallback: true,
+                onBytesLoaded: (bytes) {
+                  if (mounted && !identical(_loadedPosterBytes, bytes)) {
+                    _updateWindowsState(() {
+                      _loadedPosterBytes = bytes;
+                      _loadedPosterIdentity = _currentPosterIdentity;
+                    });
+                  }
+                },
+                onLandscapeStatusChanged: (hasLandscape) {
+                  if (mounted && _windowsHeroHasLandscape != hasLandscape) {
+                    _updateWindowsState(
+                      () => _windowsHeroHasLandscape = hasLandscape,
+                    );
+                  }
+                },
+                placeholder: const ColoredBox(
+                  color: Color(0xFF141923),
+                  child: Center(
+                    child: Icon(
+                      CupertinoIcons.film,
+                      color: Color(0x55FFFFFF),
+                      size: 56,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const Positioned.fill(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Color(0x660A0D13),
+                    Color(0x1A0A0D13),
+                    Color(0x800A0D13),
+                    _cinemaCanvas,
+                  ],
+                  stops: [0.0, 0.30, 0.72, 1.0],
+                ),
+              ),
+            ),
+          ),
+          Padding(
+            padding: EdgeInsets.fromLTRB(pad, topInset + 84, pad, 30),
+            child: Align(
+              alignment: Alignment.bottomLeft,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 860),
+                child: content,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _immersiveGlassIcon({
+    required IconData icon,
+    required String tooltip,
+    required VoidCallback onPressed,
+    bool active = false,
+  }) {
+    return Tooltip(
+      message: tooltip,
+      child: IconButton(
+        onPressed: onPressed,
+        iconSize: 23,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        constraints: const BoxConstraints(),
+        icon: Icon(
+          icon,
+          color: active ? const Color(0xFFFF6B81) : Colors.white,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _immersiveManualMatch() async {
+    final match = await showManualTmdbMatchDialog(
+      context,
+      rawTitle: _video.title,
+    );
+    if (match != null) {
+      await ManualMatchStore.save(match, title: _video.title);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('已匹配 TMDB：${match.title}')),
+        );
+        _updateWindowsState(() {});
+      }
+    }
+  }
+
+  Future<void> _immersiveSeasonArt() async {
+    final match = await ManualMatchStore.lookup(title: _video.title);
+    if (!mounted) return;
+    if (match == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('先手动匹配 TMDB，再设本季头图')),
+      );
+      return;
+    }
+    var season = SeasonEpisodeParser.parse(_video.title).season;
+    if (season == null && _video.lines.isNotEmpty) {
+      for (final ep in _video.lines.first.episodes) {
+        season = SeasonEpisodeParser.parse(ep.name).season;
+        if (season != null) break;
+      }
+    }
+    final chosen = await showSeasonArtPicker(
+      context,
+      match: match,
+      season: season ?? 1,
+    );
+    if (chosen != null) {
+      await ManualMatchStore.setSeasonArt(match.tmdbId, season ?? 1, chosen);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('已设为本季头图')),
+        );
+        _updateWindowsState(() {});
+      }
+    }
+  }
+
+  /// 本剧观看历史（详情页无跳历史页的路由，用真实历史记录弹窗）。
+  void _showWatchHistoryDialog() {
+    final entries = widget.storage
+        .getWatchHistory()
+        .where((e) =>
+            widget.storage.matchesHistorySite(e, _activeSite) &&
+            (e.id == _video.id || e.title == _video.title))
+        .toList();
+    showDialog<void>(
+      context: context,
+      builder: (c) => AlertDialog(
+        backgroundColor: const Color(0xFF161B26),
+        title: const Text('观看历史',
+            style: TextStyle(color: Colors.white, fontSize: 17)),
+        content: SizedBox(
+          width: 460,
+          child: entries.isEmpty
+              ? const Text('暂无本剧观看记录',
+                  style: TextStyle(color: Color(0xB3FFFFFF)))
+              : SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (final e in entries)
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          leading: const Icon(CupertinoIcons.clock,
+                              color: Colors.white70),
+                          title: Text(
+                            '${_bookmarkEpisodeLabel(e)}'
+                            '${e.line.isNotEmpty ? ' · ${e.line}' : ''}',
+                            style: const TextStyle(color: Colors.white),
+                          ),
+                          subtitle: Text(
+                            '已看 ${_formatBookmarkTime(e.position)}'
+                            '${e.duration > 0 ? ' / ${_formatBookmarkTime(e.duration)}' : ''}',
+                            style:
+                                const TextStyle(color: Color(0x99FFFFFF)),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(c).pop(),
+            child: const Text('关闭'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 猜你喜欢点击：当前源优先搜索同名条目并直达详情，找不到如实提示。
+  Future<void> _openRecommendation(TmdbSearchHit hit) async {
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.showSnackBar(
+      SnackBar(content: Text('正在当前源查找《${hit.title}》…')),
+    );
+    CmsVideo? found;
+    try {
+      final listing = await widget.client.fetchSearch(_activeSite, hit.title);
+      for (final v in listing.videos) {
+        if (v.title.trim() == hit.title.trim()) {
+          found = v;
+          break;
+        }
+      }
+      found ??= listing.videos.isNotEmpty ? listing.videos.first : null;
+    } catch (_) {
+      found = null;
+    }
+    if (!mounted) return;
+    if (found == null) {
+      messenger.showSnackBar(
+        SnackBar(content: Text('当前源「${_activeSite.name}」未找到《${hit.title}》')),
+      );
+      return;
+    }
+    await Navigator.of(context).push(buildApplePageRoute<void>(
+      builder: (_) => DetailScreen(
+        site: _activeSite,
+        initialVideo: found!,
+        client: widget.client,
+        storage: widget.storage,
+      ),
+    ));
+  }
+
+  Widget _immersiveLineTab({
+    required String label,
+    required bool selected,
+    required VoidCallback onPressed,
+    Key? key,
+  }) {
+    return InkWell(
+      key: key,
+      onTap: onPressed,
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(4, 8, 4, 10),
+        decoration: BoxDecoration(
+          border: Border(
+            bottom: BorderSide(
+              color: selected
+                  ? const Color(0xFF2B8CFF)
+                  : Colors.transparent,
+              width: 3,
+            ),
+          ),
+        ),
+        child: Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            color: selected ? Colors.white : const Color(0x99FFFFFF),
+            fontSize: 16,
+            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _immersiveNumberChip({
+    required String label,
+    required bool selected,
+    required VoidCallback onPressed,
+    String? tooltip,
+  }) {
+    final chip = InkWell(
+      onTap: onPressed,
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        constraints: const BoxConstraints(minWidth: 56),
+        height: 52,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: selected
+              ? const Color(0xFF2B8CFF)
+              : Colors.white.withValues(alpha: 0.10),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            color: selected ? Colors.white : const Color(0xD9FFFFFF),
+            fontSize: 16,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ),
+    );
+    return tooltip == null ? chip : Tooltip(message: tooltip, child: chip);
+  }
+
+  /// 剧照卡：16:9 still + 集名/时长/简介展开。无 TMDB 数据时只显示
+  /// 占位剧照 + 原集名，不造假。
+  Widget _immersiveEpisodeCard({
+    required int epNum,
+    required String fallbackName,
+    required TmdbEpisode? modEp,
+    required bool selected,
+    required VoidCallback onPressed,
+    String badge = '',
+  }) {
+    var expanded = false;
+    return StatefulBuilder(
+      builder: (context, setCardState) {
+        final title = (modEp != null && modEp.name.trim().isNotEmpty)
+            ? '$epNum. ${modEp.name.trim()}'
+            : fallbackName;
+        final overview = modEp?.overview.trim() ?? '';
+        return InkWell(
+          onTap: onPressed,
+          borderRadius: BorderRadius.circular(16),
+          child: Container(
+            width: 300,
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.06),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(
+                color: selected
+                    ? const Color(0xFF2B8CFF)
+                    : Colors.white.withValues(alpha: 0.08),
+                width: selected ? 2 : 1,
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(10),
+                  child: AspectRatio(
+                    aspectRatio: 16 / 9,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        EpisodeStillThumb(
+                          stillUrl: modEp?.stillUrl ?? '',
+                          label: 'E${epNum.toString().padLeft(2, '0')}',
+                        ),
+                        Positioned(
+                          left: 8,
+                          bottom: 8,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: selected
+                                  ? const Color(0xFF2B8CFF)
+                                  : Colors.black.withValues(alpha: 0.55),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(CupertinoIcons.play_fill,
+                                    color: Colors.white, size: 10),
+                                const SizedBox(width: 4),
+                                Text(
+                                  'E${epNum.toString().padLeft(2, '0')}',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        if (badge.isNotEmpty)
+                          Positioned(
+                            right: 8,
+                            bottom: 8,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 7, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: Colors.black.withValues(alpha: 0.55),
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Text(
+                                badge,
+                                style: const TextStyle(
+                                  color: Color(0xFFB8D4FF),
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: selected
+                        ? const Color(0xFF4C9AFF)
+                        : Colors.white,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                if (modEp != null && modEp.runtimeMinutes > 0) ...[
+                  const SizedBox(height: 3),
+                  Text(
+                    '${modEp.runtimeMinutes}分钟',
+                    style: const TextStyle(
+                        color: Color(0x99FFFFFF), fontSize: 12.5),
+                  ),
+                ],
+                if (overview.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    overview,
+                    maxLines: expanded ? 6 : 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Color(0xB3FFFFFF),
+                      fontSize: 12.5,
+                      height: 1.45,
+                    ),
+                  ),
+                  InkWell(
+                    onTap: () => setCardState(() => expanded = !expanded),
+                    child: Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(
+                        expanded ? '收起' : '展开',
+                        style: const TextStyle(
+                          color: Color(0xFF4C9AFF),
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _immersiveEpisodesSection(WatchHistoryEntry? bookmark) {
+    final hasLines = !_loading && _video.lines.any((l) => l.episodes.isNotEmpty);
+    final unifiedSlots = _unifiedEpisodeSlots();
+    final hasMultiOfferPool =
+        _hasAggregatedMultiOfferDetails && unifiedSlots.isNotEmpty;
+    final useUnified = hasMultiOfferPool && !_windowsManualLineFilter;
+    final hasAnyPlayable = hasLines || hasMultiOfferPool;
+    final lineIndex =
+        hasLines ? _selectedLine.clamp(0, _video.lines.length - 1) : 0;
+    final activeLine = hasLines ? _video.lines[lineIndex] : null;
+    final activeCount = useUnified
+        ? unifiedSlots.length
+        : (activeLine == null
+            ? 0
+            : _activeEpisodeIndicesFor(activeLine).length);
+
+    if (!hasAnyPlayable) {
+      if (_loading) return const SizedBox.shrink();
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            '这个来源暂未提供可播放剧集',
+            style: TextStyle(color: _cinemaMuted),
+          ),
+          const SizedBox(height: 10),
+          _windowsCinemaActionPill(
+            '搜索其他来源',
+            onPressed: _searchOtherSources,
+          ),
+        ],
+      );
+    }
+
+    return Column(
+      key: const ValueKey('windows-detail-episodes-panel'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // 线路标签：下划线样式，选中蓝下划线。
+        if (hasLines)
+          SingleChildScrollView(
+            key: const ValueKey('windows-detail-lines-panel'),
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                if (hasMultiOfferPool) ...[
+                  _immersiveLineTab(
+                    label: '全部线路',
+                    selected: !_windowsManualLineFilter,
+                    onPressed: () => _updateWindowsState(() {
+                      _windowsManualLineFilter = false;
+                      _selectedPage = 0;
+                    }),
+                  ),
+                  const SizedBox(width: 26),
+                ],
+                for (var i = 0; i < _video.lines.length; i++) ...[
+                  Builder(
+                    builder: (_) {
+                      final line = _video.lines[i];
+                      final spec = OhosRuntime.isOhos
+                          ? ''
+                          : MediaBadges.formatDotJoined(
+                              _specBadgesForLineOnly(line),
+                              maxBadges: 2,
+                            );
+                      return _immersiveLineTab(
+                        label: spec.isEmpty ? line.name : '${line.name} · $spec',
+                        selected: (hasMultiOfferPool
+                                ? _windowsManualLineFilter
+                                : true) &&
+                            i == lineIndex,
+                        onPressed: () => _updateWindowsState(() {
+                          _selectedLine = i;
+                          _windowsManualLineFilter = true;
+                          _selectedPage = 0;
+                          _selectedInLineSeason = null;
+                        }),
+                      );
+                    },
+                  ),
+                  const SizedBox(width: 26),
+                ],
+                if (_aggregatedSources.length > 1)
+                  _windowsCinemaActionPill(
+                    '切换片源 (${_aggregatedSources.length})',
+                    key: const ValueKey('windows-detail-switch-source-btn'),
+                    icon: CupertinoIcons.arrow_2_squarepath,
+                    onPressed: _showSourcePickerSheet,
+                  ),
+              ],
+            ),
+          ),
+        const SizedBox(height: 16),
+        // 剧集 · N + 正序/季数/全部剧集/定位。
+        Wrap(
+          spacing: 12,
+          runSpacing: 10,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(
+              '剧集 · $activeCount',
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 20,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            _windowsCinemaActionPill(
+              _descending ? '倒序' : '正序',
+              icon: CupertinoIcons.sort_down,
+              onPressed: () {
+                _updateWindowsState(() {
+                  _descending = !_descending;
+                  _selectedPage = 0;
+                });
+                widget.storage.setEpisodesDescending(_descending);
+              },
+            ),
+            if (!useUnified && activeLine != null)
+              _windowsCinemaActionPill(
+                '季数 · ${_currentSeasonLabel(activeLine)}',
+                icon: CupertinoIcons.chevron_down,
+                onPressed: _showSeasonPickerSheet,
+              ),
+            _windowsCinemaActionPill(
+              '全部剧集',
+              icon: CupertinoIcons.list_bullet,
+              onPressed: () => _showAllEpisodesGridSheet(bookmark),
+            ),
+            if (!_activeSite.isEffectivelyPrivate && !useUnified)
+              _windowsCinemaActionPill(
+                '集数校准',
+                icon: CupertinoIcons.slider_horizontal_3,
+                selected: _scrapeOverride?.hasEpisodeCalibration ?? false,
+                onPressed: () => _openSeriesScrapeSheet(initialTab: 1),
+              ),
+            if (activeCount >= 10)
+              SizedBox(
+                width: 200,
+                height: 36,
+                child: TextField(
+                  key: const ValueKey('windows-episode-locator-field'),
+                  controller: _windowsEpisodeQueryCtrl,
+                  style:
+                      const TextStyle(color: Colors.white, fontSize: 12.5),
+                  decoration: InputDecoration(
+                    hintText: '输入集数定位，如 180',
+                    hintStyle:
+                        const TextStyle(color: Color(0x70FFFFFF), fontSize: 12),
+                    prefixIcon: const Icon(CupertinoIcons.search,
+                        color: Color(0x88FFFFFF), size: 14),
+                    suffixIcon: _windowsEpisodeQuery.isNotEmpty
+                        ? IconButton(
+                            padding: EdgeInsets.zero,
+                            iconSize: 14,
+                            onPressed: () => _updateWindowsState(() {
+                              _windowsEpisodeQueryCtrl.clear();
+                              _windowsEpisodeQuery = '';
+                              _selectedPage = 0;
+                            }),
+                            icon: const Icon(
+                                CupertinoIcons.xmark_circle_fill,
+                                color: Color(0x88FFFFFF)),
+                          )
+                        : null,
+                    filled: true,
+                    fillColor: Colors.white.withValues(alpha: 0.07),
+                    isDense: true,
+                    contentPadding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(18),
+                      borderSide: const BorderSide(color: _cinemaBorder),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(18),
+                      borderSide: const BorderSide(color: _cinemaBorder),
+                    ),
+                  ),
+                  onChanged: (v) => _updateWindowsState(() {
+                    _windowsEpisodeQuery = v;
+                    _selectedPage = 0;
+                  }),
+                ),
+              ),
+            if (useUnified)
+              const Text(
+                '点集选择站点线路',
+                style: TextStyle(color: _cinemaMuted, fontSize: 12),
+              ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        if (useUnified)
+          _immersiveUnifiedEpisodes(unifiedSlots, bookmark)
+        else if (activeLine != null)
+          _immersiveLineEpisodes(activeLine, lineIndex, bookmark),
+      ],
+    );
+  }
+
+  Widget _immersiveLineEpisodes(
+    CmsLine line,
+    int lineIndex,
+    WatchHistoryEntry? bookmark,
+  ) {
+    final scrape = _scrapeResultForLine(line);
+    final active = _activeEpisodeIndicesFor(line);
+    final ordered = _descending ? active.reversed.toList() : active;
+    final filterKw = _windowsEpisodeQuery.trim().toLowerCase();
+    final indices = filterKw.isEmpty
+        ? ordered
+        : ordered.where((idx) {
+            final ep = line.episodes[idx];
+            final info = scrape.byOriginalIndex[idx];
+            final numStr = info.resolvedEpisodeNumber?.toString() ?? '';
+            return ep.name.toLowerCase().contains(filterKw) ||
+                info.displayLabel.toLowerCase().contains(filterKw) ||
+                numStr == filterKw;
+          }).toList();
+    final pageCount = (indices.length / CmsParser.episodePageSize).ceil();
+    final page = _selectedPage.clamp(0, pageCount == 0 ? 0 : pageCount - 1);
+    final visible = indices
+        .skip(page * CmsParser.episodePageSize)
+        .take(CmsParser.episodePageSize)
+        .toList();
+
+    if (indices.isEmpty && filterKw.isNotEmpty) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 16),
+        child: Row(
+          children: [
+            Text(
+              '未找到匹配「$_windowsEpisodeQuery」的剧集',
+              style: const TextStyle(color: _cinemaMuted, fontSize: 13),
+            ),
+            const SizedBox(width: 10),
+            _windowsCinemaActionPill(
+              '清除筛选',
+              onPressed: () => _updateWindowsState(() {
+                _windowsEpisodeQueryCtrl.clear();
+                _windowsEpisodeQuery = '';
+                _selectedPage = 0;
+              }),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return ModSeasonEnrichment(
+      title: _video.title,
+      episodeNames: [for (final e in line.episodes.take(3)) e.name],
+      builder: (context, modMatch, modSeason, modSeasonNumber, modArt) {
+        TmdbEpisode? modEpFor(int index) {
+          final info = scrape.byOriginalIndex[index];
+          final num = SeasonEpisodeParser.parse(line.episodes[index].name)
+                  .episode ??
+              info.resolvedEpisodeNumber ??
+              (index + 1);
+          return modSeason?.episodes
+              .where((e) => e.episodeNumber == num)
+              .firstOrNull;
+        }
+
+        int epNumFor(int index) {
+          final info = scrape.byOriginalIndex[index];
+          return SeasonEpisodeParser.parse(line.episodes[index].name)
+                  .episode ??
+              info.resolvedEpisodeNumber ??
+              (index + 1);
+        }
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (_lineUnavailableReason(line) case final reason?)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child:
+                    Text(reason, style: const TextStyle(color: _cinemaMuted)),
+              ),
+            // 数字格横排。
+            SizedBox(
+              height: 52,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: visible.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 10),
+                itemBuilder: (_, i) {
+                  final index = visible[i];
+                  final info = scrape.byOriginalIndex[index];
+                  final isBookmarked =
+                      bookmark?.line == line.name && bookmark?.index == index;
+                  return _immersiveNumberChip(
+                    label: info.isSpecial
+                        ? info.displayLabel
+                        : '${epNumFor(index)}',
+                    selected: isBookmarked,
+                    tooltip: line.episodes[index].name,
+                    onPressed: () => _openPlayer(lineIndex, index),
+                  );
+                },
+              ),
+            ),
+            const SizedBox(height: 16),
+            // 剧照卡横滚。
+            SizedBox(
+              height: 322,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: visible.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 16),
+                itemBuilder: (_, i) {
+                  final index = visible[i];
+                  final ep = line.episodes[index];
+                  final info = scrape.byOriginalIndex[index];
+                  final aiLabel =
+                      _formatWindowsAiEpisodeLabel(_windowsAiCleanedEpisodes[ep.name]);
+                  final isBookmarked =
+                      bookmark?.line == line.name && bookmark?.index == index;
+                  return _immersiveEpisodeCard(
+                    epNum: epNumFor(index),
+                    fallbackName: aiLabel.isNotEmpty
+                        ? aiLabel
+                        : (info.displayLabel.isNotEmpty
+                            ? info.displayLabel
+                            : ep.name),
+                    modEp: modEpFor(index),
+                    selected: isBookmarked,
+                    badge: info.qualityTag,
+                    onPressed: () => _openPlayer(lineIndex, index),
+                  );
+                },
+              ),
+            ),
+            if (pageCount > 1)
+              Padding(
+                padding: const EdgeInsets.only(top: 16),
+                child: Wrap(spacing: 7, runSpacing: 7, children: [
+                  for (var i = 0; i < pageCount; i++)
+                    _windowsCinemaActionPill(
+                      '${i * CmsParser.episodePageSize + 1}–${math.min((i + 1) * CmsParser.episodePageSize, indices.length)}',
+                      selected: i == page,
+                      onPressed: () =>
+                          _updateWindowsState(() => _selectedPage = i),
+                    ),
+                ]),
+              ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _immersiveUnifiedEpisodes(
+    List<AggregatedEpisodeSlot> slots,
+    WatchHistoryEntry? bookmark,
+  ) {
+    final ordered = _descending ? slots.reversed.toList() : slots;
+    final filterKw = _windowsEpisodeQuery.trim().toLowerCase();
+    final filtered = filterKw.isEmpty
+        ? ordered
+        : ordered.where((slot) {
+            final numStr = slot.episodeNumber?.toString() ?? '';
+            return slot.label.toLowerCase().contains(filterKw) ||
+                numStr == filterKw ||
+                slot.offers.any(
+                  (o) =>
+                      o.episode.name.toLowerCase().contains(filterKw) ||
+                      o.siteAndLineLabel.toLowerCase().contains(filterKw),
+                );
+          }).toList();
+    final pageCount = (filtered.length / CmsParser.episodePageSize).ceil();
+    final page = _selectedPage.clamp(0, pageCount == 0 ? 0 : pageCount - 1);
+    final visible = filtered
+        .skip(page * CmsParser.episodePageSize)
+        .take(CmsParser.episodePageSize)
+        .toList();
+
+    if (filtered.isEmpty && filterKw.isNotEmpty) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 16),
+        child: Row(
+          children: [
+            Text(
+              '未找到匹配「$_windowsEpisodeQuery」的剧集',
+              style: const TextStyle(color: _cinemaMuted, fontSize: 13),
+            ),
+            const SizedBox(width: 10),
+            _windowsCinemaActionPill(
+              '清除筛选',
+              onPressed: () => _updateWindowsState(() {
+                _windowsEpisodeQueryCtrl.clear();
+                _windowsEpisodeQuery = '';
+                _selectedPage = 0;
+              }),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final episodeNames = <String>[
+      if (_video.lines.isNotEmpty)
+        for (final ep in _video.lines.first.episodes.take(3)) ep.name,
+    ];
+    return ModSeasonEnrichment(
+      title: _video.title,
+      episodeNames: episodeNames,
+      builder: (context, modMatch, modSeason, modSeasonNumber, modArt) {
+        bool slotBookmarked(AggregatedEpisodeSlot slot) =>
+            bookmark != null &&
+            slot.offers.any(
+              (o) =>
+                  o.source.site.key == bookmark.site &&
+                  (o.lineName == bookmark.line &&
+                          o.episodeIndex == bookmark.index ||
+                      o.episode.name == bookmark.episode),
+            );
+        String sourceBadge(AggregatedEpisodeSlot slot) =>
+            slot.distinctSiteCount > 1
+                ? '${slot.distinctSiteCount} 源'
+                : (slot.offers.length > 1
+                    ? '${slot.offers.length} 线'
+                    : slot.offers.first.lineName);
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(
+              height: 52,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: visible.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 10),
+                itemBuilder: (_, i) {
+                  final slot = visible[i];
+                  return _immersiveNumberChip(
+                    label: slot.isSpecial
+                        ? slot.label
+                        : '${slot.episodeNumber ?? slot.label}',
+                    selected: slotBookmarked(slot),
+                    tooltip:
+                        '${slot.label} · ${slot.offers.map((o) => o.siteAndLineLabel).join(' / ')}',
+                    onPressed: () => _onUnifiedEpisodeSlotTap(slot, bookmark),
+                  );
+                },
+              ),
+            ),
+            const SizedBox(height: 16),
+            SizedBox(
+              height: 322,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: visible.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 16),
+                itemBuilder: (_, i) {
+                  final slot = visible[i];
+                  final epNum = slot.episodeNumber ?? (i + 1);
+                  final modEp = slot.episodeNumber == null
+                      ? null
+                      : modSeason?.episodes
+                          .where((e) => e.episodeNumber == slot.episodeNumber)
+                          .firstOrNull;
+                  return _immersiveEpisodeCard(
+                    epNum: epNum,
+                    fallbackName: slot.label,
+                    modEp: modEp,
+                    selected: slotBookmarked(slot),
+                    badge: slot.isSpecial
+                        ? '特 · ${sourceBadge(slot)}'
+                        : sourceBadge(slot),
+                    onPressed: () => _onUnifiedEpisodeSlotTap(slot, bookmark),
+                  );
+                },
+              ),
+            ),
+            if (pageCount > 1)
+              Padding(
+                padding: const EdgeInsets.only(top: 16),
+                child: Wrap(spacing: 7, runSpacing: 7, children: [
+                  for (var i = 0; i < pageCount; i++)
+                    _windowsCinemaActionPill(
+                      '${i * CmsParser.episodePageSize + 1}–${math.min((i + 1) * CmsParser.episodePageSize, filtered.length)}',
+                      selected: i == page,
+                      onPressed: () =>
+                          _updateWindowsState(() => _selectedPage = i),
+                    ),
+                ]),
+              ),
+          ],
+        );
+      },
+    );
+  }
+
 }

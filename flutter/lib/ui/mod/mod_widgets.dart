@@ -3,7 +3,10 @@
 // still thumbnail (full-frame, no zoom-crop), manual TMDB match dialog,
 // intro/outro skip-or-mark button with per-show opt-out.
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/mod/intro_skip.dart';
 import '../../core/mod/manual_match_store.dart';
 import '../../core/mod/mod_prefs.dart';
@@ -11,6 +14,7 @@ import '../../core/mod/season_episode_parser.dart';
 import '../../core/mod/tmdb_client.dart';
 
 export '../../core/mod/mod_prefs.dart';
+export '../../core/mod/tmdb_client.dart' show TmdbSearchHit, TmdbEpisode;
 
 /// Top-left player/detail title group: clearlogo (text fallback),
 /// media badge row below. No playback-source row (Android round 2 rule).
@@ -408,7 +412,11 @@ class _ModBadgeTitleLoaderState extends State<ModBadgeTitleLoader> {
         title: widget.title, fileName: widget.episodeName);
     var logo = '';
     if (match != null) {
-      logo = await TmdbClient.clearLogo(match.tmdbId, match.mediaType);
+      // A user-locked logo (album → Logo) wins over the TMDB default.
+      logo = await ModLockedLogoStore.get(match.tmdbId) ?? '';
+      if (logo.isEmpty) {
+        logo = await TmdbClient.clearLogo(match.tmdbId, match.mediaType);
+      }
     }
     if (!mounted || key != _loadedKey) return;
     setState(() {
@@ -923,6 +931,33 @@ class _ModSettingsSectionState extends State<ModSettingsSection> {
         ),
         const Divider(),
         ValueListenableBuilder<bool>(
+          valueListenable: ModPrefs.immersiveHome,
+          builder: (_, v, __) => SwitchListTile(
+            title: const Text('沉浸式首页'),
+            subtitle: const Text('全宽横图铺到顶栏+玻璃胶囊导航；关=旧格子轮播'),
+            value: v,
+            onChanged: ModPrefs.setImmersiveHome,
+          ),
+        ),
+        ValueListenableBuilder<bool>(
+          valueListenable: ModPrefs.immersiveDetail,
+          builder: (_, v, __) => SwitchListTile(
+            title: const Text('沉浸式详情页'),
+            subtitle: const Text('手机样式：clearlogo+继续播放胶囊+剧照卡+相册；关=旧详情'),
+            value: v,
+            onChanged: ModPrefs.setImmersiveDetail,
+          ),
+        ),
+        ValueListenableBuilder<bool>(
+          valueListenable: ModPrefs.searchExactMatch,
+          builder: (_, v, __) => SwitchListTile(
+            title: const Text('搜索默认精准匹配'),
+            subtitle: const Text('开=片名完全一致才保留；关=模糊聚合（搜索页可临时切换）'),
+            value: v,
+            onChanged: ModPrefs.setSearchExactMatch,
+          ),
+        ),
+        ValueListenableBuilder<bool>(
           valueListenable: ModPrefs.carouselEnabled,
           builder: (_, v, __) => SwitchListTile(
             title: const Text('首页轮播图'),
@@ -1142,6 +1177,776 @@ class _ModSettingsSectionState extends State<ModSettingsSection> {
                     if (mounted) setState(() => _optOuts = 0);
                   },
             child: const Text('全部恢复'),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// ---- Immersive (phone-style) detail building blocks ----
+//
+// TmdbClient exposes search/season/clearLogo/images but not rating,
+// recommendations or categorized album images, so those three reads
+// live here with the same credential/base resolution (user's own
+// token + optional reverse-proxy bases from ModPrefs). Everything is
+// manual-match gated: no match -> sections hide, never fake data.
+
+class ModTmdbExtras {
+  static const _defaultBase = 'https://api.themoviedb.org/3';
+  static const _defaultImg = 'https://image.tmdb.org/t/p';
+  static final HttpClient _http = HttpClient()
+    ..connectionTimeout = const Duration(seconds: 8);
+  static final Map<String, (DateTime, Map<String, dynamic>?)> _cache = {};
+
+  static String _normalizeBase(String raw, String fallback, String suffix) {
+    var v = raw.trim();
+    if (v.isEmpty) return fallback;
+    if (!v.contains('://')) v = 'https://$v';
+    while (v.endsWith('/')) {
+      v = v.substring(0, v.length - 1);
+    }
+    final uri = Uri.tryParse(v);
+    if (uri == null || uri.host.isEmpty) return fallback;
+    if (uri.path.isEmpty) v = '$v$suffix';
+    return v;
+  }
+
+  static Future<String> _imgBase() async => _normalizeBase(
+      await ModPrefs.tmdbImageBase(), _defaultImg, '/t/p');
+
+  static bool _isV4Token(String credential) =>
+      credential.contains('.') || credential.length > 40;
+
+  static Future<Map<String, dynamic>?> _get(String pathAndQuery) async {
+    if (!await ModPrefs.tmdbEnabled()) return null;
+    final token = await ModPrefs.tmdbToken();
+    if (token.isEmpty) return null;
+    final base =
+        _normalizeBase(await ModPrefs.tmdbApiBase(), _defaultBase, '/3');
+    final cacheKey = '$base$pathAndQuery';
+    final cached = _cache[cacheKey];
+    if (cached != null &&
+        DateTime.now().difference(cached.$1) < const Duration(hours: 1)) {
+      return cached.$2;
+    }
+    try {
+      var url = '$base$pathAndQuery';
+      if (!_isV4Token(token)) {
+        url += '${pathAndQuery.contains('?') ? '&' : '?'}'
+            'api_key=${Uri.encodeQueryComponent(token)}';
+      }
+      final req = await _http.getUrl(Uri.parse(url));
+      if (_isV4Token(token)) {
+        req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
+      }
+      req.headers.set(HttpHeaders.acceptHeader, 'application/json');
+      final resp = await req.close().timeout(const Duration(seconds: 10));
+      if (resp.statusCode != 200) {
+        await resp.drain<void>();
+        return null;
+      }
+      final body = await resp.transform(utf8.decoder).join();
+      final decoded = jsonDecode(body);
+      final map = decoded is Map<String, dynamic> ? decoded : null;
+      _cache[cacheKey] = (DateTime.now(), map);
+      return map;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Real TMDB vote average for the matched entry (0 = unknown).
+  static Future<double> voteAverage(ManualMatch match) async {
+    final json =
+        await _get('/${match.mediaType}/${match.tmdbId}?language=zh-CN');
+    return (json?['vote_average'] as num?)?.toDouble() ?? 0;
+  }
+
+  /// TMDB recommendations for the matched entry (empty = hide section).
+  static Future<List<TmdbSearchHit>> recommendations(
+      ManualMatch match) async {
+    final json = await _get(
+        '/${match.mediaType}/${match.tmdbId}/recommendations?language=zh-CN');
+    final results = json?['results'];
+    if (results is! List) return const [];
+    final img = await _imgBase();
+    final hits = <TmdbSearchHit>[];
+    for (final r in results) {
+      if (r is! Map) continue;
+      final type = (r['media_type'] ?? match.mediaType).toString();
+      if (type != 'tv' && type != 'movie') continue;
+      final date = (r['first_air_date'] ?? r['release_date'] ?? '').toString();
+      final posterPath = r['poster_path']?.toString() ?? '';
+      final backdropPath = r['backdrop_path']?.toString() ?? '';
+      final hit = TmdbSearchHit(
+        id: (r['id'] as num?)?.toInt() ?? 0,
+        mediaType: type,
+        title: (r['name'] ?? r['title'] ?? '').toString(),
+        year: date.length >= 4 ? date.substring(0, 4) : '',
+        posterUrl: posterPath.isEmpty ? '' : '$img/w500$posterPath',
+        backdropUrl: backdropPath.isEmpty ? '' : '$img/w1280$backdropPath',
+        overview: (r['overview'] ?? '').toString(),
+        voteAverage: (r['vote_average'] as num?)?.toDouble() ?? 0,
+      );
+      if (hit.id > 0 && hit.title.isNotEmpty) hits.add(hit);
+    }
+    return hits;
+  }
+
+  /// Album images split by kind for the 背景/海报/Logo tabs.
+  static Future<({List<String> backdrops, List<String> posters, List<String> logos})>
+      albumImages(ManualMatch match) async {
+    final json = await _get(
+        '/${match.mediaType}/${match.tmdbId}/images?include_image_language=zh,en,null');
+    final img = await _imgBase();
+    List<String> pick(String key, String size) {
+      final list = json?[key];
+      if (list is! List) return const [];
+      final out = <String>[];
+      for (final e in list) {
+        if (e is Map) {
+          final path = e['file_path']?.toString() ?? '';
+          if (path.isNotEmpty) {
+            final url = '$img/$size$path';
+            if (!out.contains(url)) out.add(url);
+          }
+        }
+      }
+      return out;
+    }
+
+    return (
+      backdrops: pick('backdrops', 'w1280'),
+      posters: pick('posters', 'w500'),
+      logos: pick('logos', 'w500'),
+    );
+  }
+}
+
+/// User-locked clearlogo per TMDB entry (album → Logo tap). Wins over
+/// the TMDB default logo in player/detail title groups.
+class ModLockedLogoStore {
+  static const _k = 'mod_locked_logo_v1';
+
+  static Future<Map<String, dynamic>> _load() async {
+    final prefs = await SharedPreferences.getInstance();
+    try {
+      final raw = prefs.getString(_k);
+      if (raw == null || raw.isEmpty) return {};
+      final decoded = jsonDecode(raw);
+      return decoded is Map<String, dynamic> ? decoded : {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  static Future<String?> get(int tmdbId) async {
+    final v = (await _load())['$tmdbId']?.toString().trim();
+    return (v != null && v.isNotEmpty) ? v : null;
+  }
+
+  static Future<void> set(int tmdbId, String url) async {
+    final map = await _load();
+    map['$tmdbId'] = url;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_k, jsonEncode(map));
+  }
+}
+
+/// Detail header title: clearlogo when a manual match (or the source
+/// itself) provides one, big text title otherwise.
+class ModClearLogoTitle extends StatefulWidget {
+  final String title;
+  final String episodeName;
+  final String sourceClearLogo;
+  final double logoHeight;
+  final double fontSize;
+  const ModClearLogoTitle({
+    super.key,
+    required this.title,
+    this.episodeName = '',
+    this.sourceClearLogo = '',
+    this.logoHeight = 88,
+    this.fontSize = 40,
+  });
+  @override
+  State<ModClearLogoTitle> createState() => _ModClearLogoTitleState();
+}
+
+class _ModClearLogoTitleState extends State<ModClearLogoTitle> {
+  ManualMatch? _match;
+  String _logo = '';
+  bool _loading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(ModClearLogoTitle old) {
+    super.didUpdateWidget(old);
+    // Retry while unmatched so a just-saved manual match shows up
+    // without leaving the page.
+    if (old.title != widget.title || _match == null) _load();
+  }
+
+  Future<void> _load() async {
+    if (_loading) return;
+    _loading = true;
+    try {
+      final match = await ManualMatchStore.lookup(
+          title: widget.title, fileName: widget.episodeName);
+      var logo = '';
+      if (match != null) {
+        logo = await ModLockedLogoStore.get(match.tmdbId) ?? '';
+        if (logo.isEmpty) {
+          logo = await TmdbClient.clearLogo(match.tmdbId, match.mediaType);
+        }
+      }
+      if (!mounted) return;
+      if (match?.tmdbId != _match?.tmdbId || logo != _logo) {
+        setState(() {
+          _match = match;
+          _logo = logo;
+        });
+      } else {
+        _match = match;
+      }
+    } finally {
+      _loading = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final logo = _logo.isNotEmpty ? _logo : widget.sourceClearLogo;
+    if (logo.isNotEmpty) {
+      return ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 520),
+        child: Image.network(
+          logo,
+          height: widget.logoHeight,
+          fit: BoxFit.contain,
+          alignment: Alignment.centerLeft,
+          errorBuilder: (_, __, ___) => _textTitle(),
+        ),
+      );
+    }
+    return _textTitle();
+  }
+
+  Widget _textTitle() => Text(
+        _match?.title.isNotEmpty == true ? _match!.title : widget.title,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          color: Colors.white,
+          fontSize: widget.fontSize,
+          height: 1.15,
+          letterSpacing: -0.5,
+          fontWeight: FontWeight.w800,
+          shadows: const [
+            Shadow(color: Color(0x99000000), blurRadius: 18, offset: Offset(0, 3)),
+          ],
+        ),
+      );
+}
+
+/// "TMDB 7.6" when a manual match has a real vote average; otherwise
+/// the caller's fallback (e.g. 豆瓣分, labelled as such).
+class ModTmdbRating extends StatefulWidget {
+  final String title;
+  final String episodeName;
+  final Widget fallback;
+  const ModTmdbRating({
+    super.key,
+    required this.title,
+    this.episodeName = '',
+    required this.fallback,
+  });
+  @override
+  State<ModTmdbRating> createState() => _ModTmdbRatingState();
+}
+
+class _ModTmdbRatingState extends State<ModTmdbRating> {
+  double _vote = 0;
+  bool _matched = false;
+  bool _loading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(ModTmdbRating old) {
+    super.didUpdateWidget(old);
+    if (old.title != widget.title || !_matched) _load();
+  }
+
+  Future<void> _load() async {
+    if (_loading) return;
+    _loading = true;
+    try {
+      final match = await ManualMatchStore.lookup(
+          title: widget.title, fileName: widget.episodeName);
+      if (match == null) return;
+      _matched = true;
+      final vote = await ModTmdbExtras.voteAverage(match);
+      if (mounted && vote > 0 && vote != _vote) {
+        setState(() => _vote = vote);
+      }
+    } finally {
+      _loading = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_vote <= 0) return widget.fallback;
+    return Text(
+      'TMDB ${_vote.toStringAsFixed(1)}',
+      style: const TextStyle(
+        color: Colors.white,
+        fontSize: 17,
+        fontWeight: FontWeight.w700,
+        shadows: [Shadow(color: Color(0x99000000), blurRadius: 10)],
+      ),
+    );
+  }
+}
+
+/// Synopsis: 3 lines collapsed, 展开简介 inline + 弹窗全文 dialog.
+class ModSynopsisBlock extends StatefulWidget {
+  final String text;
+  final String title;
+  const ModSynopsisBlock({super.key, required this.text, this.title = ''});
+  @override
+  State<ModSynopsisBlock> createState() => _ModSynopsisBlockState();
+}
+
+class _ModSynopsisBlockState extends State<ModSynopsisBlock> {
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final text = widget.text.trim();
+    if (text.isEmpty) return const SizedBox.shrink();
+    const linkStyle = TextStyle(
+      color: Color(0xFF4C9AFF),
+      fontSize: 13.5,
+      fontWeight: FontWeight.w600,
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          text,
+          maxLines: _expanded ? null : 3,
+          overflow: _expanded ? TextOverflow.visible : TextOverflow.ellipsis,
+          style: const TextStyle(
+            color: Color(0xE6FFFFFF),
+            fontSize: 14.5,
+            height: 1.65,
+          ),
+        ),
+        const SizedBox(height: 4),
+        Row(
+          children: [
+            InkWell(
+              onTap: () => setState(() => _expanded = !_expanded),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(_expanded ? '收起简介' : '展开简介', style: linkStyle),
+                    Icon(
+                      _expanded
+                          ? Icons.keyboard_arrow_up
+                          : Icons.keyboard_arrow_down,
+                      size: 16,
+                      color: const Color(0xFF4C9AFF),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const Spacer(),
+            InkWell(
+              onTap: () => showDialog<void>(
+                context: context,
+                builder: (c) => AlertDialog(
+                  backgroundColor: const Color(0xFF161B26),
+                  title: Text(
+                    widget.title.isEmpty ? '剧情简介' : widget.title,
+                    style: const TextStyle(color: Colors.white, fontSize: 17),
+                  ),
+                  content: SizedBox(
+                    width: 560,
+                    child: SingleChildScrollView(
+                      child: Text(
+                        text,
+                        style: const TextStyle(
+                          color: Color(0xD9FFFFFF),
+                          fontSize: 14,
+                          height: 1.75,
+                        ),
+                      ),
+                    ),
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.of(c).pop(),
+                      child: const Text('关闭'),
+                    ),
+                  ],
+                ),
+              ),
+              child: const Padding(
+                padding: EdgeInsets.symmetric(vertical: 4),
+                child: Text('弹窗全文', style: linkStyle),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+/// 猜你喜欢: TMDB recommendations of the manually matched entry.
+/// Hidden entirely without a match or without results.
+class ModRecommendationsSection extends StatefulWidget {
+  final String title;
+  final String episodeName;
+  final ValueChanged<TmdbSearchHit> onTapHit;
+  const ModRecommendationsSection({
+    super.key,
+    required this.title,
+    this.episodeName = '',
+    required this.onTapHit,
+  });
+  @override
+  State<ModRecommendationsSection> createState() =>
+      _ModRecommendationsSectionState();
+}
+
+class _ModRecommendationsSectionState extends State<ModRecommendationsSection> {
+  List<TmdbSearchHit> _hits = const [];
+  bool _matched = false;
+  bool _loading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(ModRecommendationsSection old) {
+    super.didUpdateWidget(old);
+    if (old.title != widget.title || !_matched) _load();
+  }
+
+  Future<void> _load() async {
+    if (_loading) return;
+    _loading = true;
+    try {
+      final match = await ManualMatchStore.lookup(
+          title: widget.title, fileName: widget.episodeName);
+      if (match == null) return;
+      _matched = true;
+      final hits = await ModTmdbExtras.recommendations(match);
+      if (mounted && hits.isNotEmpty) setState(() => _hits = hits);
+    } finally {
+      _loading = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_hits.isEmpty) return const SizedBox.shrink();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          '猜你喜欢',
+          style: TextStyle(
+            color: Colors.white,
+            fontSize: 19,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        const SizedBox(height: 14),
+        SizedBox(
+          height: 248,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: _hits.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 14),
+            itemBuilder: (_, i) {
+              final hit = _hits[i];
+              return InkWell(
+                onTap: () => widget.onTapHit(hit),
+                borderRadius: BorderRadius.circular(12),
+                child: SizedBox(
+                  width: 132,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(12),
+                        child: SizedBox(
+                          width: 132,
+                          height: 198,
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              if (hit.posterUrl.isNotEmpty)
+                                Image.network(
+                                  hit.posterUrl,
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (_, __, ___) =>
+                                      EpisodeStillThumb(
+                                          stillUrl: '', label: hit.title),
+                                )
+                              else
+                                EpisodeStillThumb(
+                                    stillUrl: '', label: hit.title),
+                              if (hit.year.isNotEmpty)
+                                Positioned(
+                                  left: 8,
+                                  bottom: 8,
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 7, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: Colors.black.withValues(alpha: 0.55),
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                    child: Text(
+                                      hit.year,
+                                      style: const TextStyle(
+                                          color: Colors.white, fontSize: 11.5),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        hit.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                            color: Color(0xE6FFFFFF), fontSize: 13.5),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// 相册: TMDB 背景/海报/Logo tabs for the manually matched entry.
+/// Tap a backdrop/poster = set as this season's header art (existing
+/// per-season store); tap a logo = lock it as the title logo.
+/// Hidden without a manual match.
+class ModAlbumSection extends StatefulWidget {
+  final String title;
+  final List<String> episodeNames;
+  final VoidCallback? onArtChanged;
+  const ModAlbumSection({
+    super.key,
+    required this.title,
+    this.episodeNames = const [],
+    this.onArtChanged,
+  });
+  @override
+  State<ModAlbumSection> createState() => _ModAlbumSectionState();
+}
+
+class _ModAlbumSectionState extends State<ModAlbumSection> {
+  ManualMatch? _match;
+  ({List<String> backdrops, List<String> posters, List<String> logos}) _album =
+      (backdrops: const [], posters: const [], logos: const []);
+  int _tab = 0; // 0=背景 1=海报 2=Logo
+  bool _loading = false;
+
+  int get _seasonNumber {
+    final fromTitle = SeasonEpisodeParser.parse(widget.title).season;
+    if (fromTitle != null) return fromTitle;
+    for (final name in widget.episodeNames) {
+      final s = SeasonEpisodeParser.parse(name).season;
+      if (s != null) return s;
+    }
+    return 1;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(ModAlbumSection old) {
+    super.didUpdateWidget(old);
+    if (old.title != widget.title || _match == null) _load();
+  }
+
+  Future<void> _load() async {
+    if (_loading) return;
+    _loading = true;
+    try {
+      final match = await ManualMatchStore.lookup(
+        title: widget.title,
+        fileName:
+            widget.episodeNames.isNotEmpty ? widget.episodeNames.first : '',
+      );
+      if (match == null) return;
+      final album = await ModTmdbExtras.albumImages(match);
+      if (!mounted) return;
+      setState(() {
+        _match = match;
+        _album = album;
+        if (_tab == 0 && album.backdrops.isEmpty) {
+          _tab = album.posters.isNotEmpty ? 1 : 2;
+        }
+      });
+    } finally {
+      _loading = false;
+    }
+  }
+
+  Future<void> _onTapImage(String url) async {
+    final match = _match;
+    if (match == null) return;
+    final messenger = ScaffoldMessenger.of(context);
+    if (_tab == 2) {
+      await ModLockedLogoStore.set(match.tmdbId, url);
+      messenger.showSnackBar(const SnackBar(content: Text('已锁定 Logo')));
+    } else {
+      await ManualMatchStore.setSeasonArt(match.tmdbId, _seasonNumber, url);
+      messenger.showSnackBar(
+          SnackBar(content: Text('已设为第$_seasonNumber季头图')));
+    }
+    widget.onArtChanged?.call();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final total =
+        _album.backdrops.length + _album.posters.length + _album.logos.length;
+    if (_match == null || total == 0) return const SizedBox.shrink();
+    final tabs = <(int, String, List<String>)>[
+      if (_album.backdrops.isNotEmpty) (0, '背景', _album.backdrops),
+      if (_album.posters.isNotEmpty) (1, '海报', _album.posters),
+      if (_album.logos.isNotEmpty) (2, 'Logo', _album.logos),
+    ];
+    final active = tabs.firstWhere((t) => t.$1 == _tab,
+        orElse: () => tabs.first);
+    final images = active.$3;
+    final thumbW = _tab == 0 ? 300.0 : (_tab == 1 ? 140.0 : 230.0);
+    final thumbH = _tab == 0 ? 169.0 : (_tab == 1 ? 210.0 : 130.0);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Text(
+              '相册 $total',
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 19,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const Spacer(),
+            Container(
+              padding: const EdgeInsets.all(4),
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.10),
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final t in tabs)
+                    InkWell(
+                      onTap: () => setState(() => _tab = t.$1),
+                      borderRadius: BorderRadius.circular(999),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 18, vertical: 7),
+                        decoration: BoxDecoration(
+                          color: _tab == t.$1
+                              ? Colors.white.withValues(alpha: 0.22)
+                              : Colors.transparent,
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          t.$2,
+                          style: TextStyle(
+                            color: _tab == t.$1
+                                ? Colors.white
+                                : const Color(0x99FFFFFF),
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        Text(
+          _tab == 2 ? '点 Logo 锁定为标题 Logo' : '点图设为本季头图',
+          style: const TextStyle(color: Color(0x8CFFFFFF), fontSize: 12),
+        ),
+        const SizedBox(height: 12),
+        SizedBox(
+          height: thumbH,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            itemCount: images.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 14),
+            itemBuilder: (_, i) => InkWell(
+              onTap: () => _onTapImage(images[i]),
+              borderRadius: BorderRadius.circular(12),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: Container(
+                  width: thumbW,
+                  height: thumbH,
+                  color: Colors.white.withValues(alpha: 0.06),
+                  child: Image.network(
+                    images[i],
+                    fit: _tab == 2 ? BoxFit.contain : BoxFit.cover,
+                    errorBuilder: (_, __, ___) => const Center(
+                      child: Icon(Icons.broken_image_outlined,
+                          color: Colors.white38),
+                    ),
+                  ),
+                ),
+              ),
+            ),
           ),
         ),
       ],

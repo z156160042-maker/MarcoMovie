@@ -76,6 +76,7 @@ import 'netdisk_sheet.dart';
 import '../core/mod/history_dedupe.dart'; // mod port
 import 'mod/mod_widgets.dart'; // mod port batch 2
 import 'mod/mod_home.dart'; // mod home redesign
+import 'mod/mod_search.dart'; // mod search redesign
 import 'official_channel_notice.dart';
 import 'onboarding/onboarding_prefs.dart';
 import 'onboarding/onboarding_screen.dart';
@@ -876,6 +877,14 @@ class _AdaptiveShellState extends State<AdaptiveShell>
   String _searchSiteFilterKey = '';
   bool _searchPerformed = false;
   bool _searching = false;
+  // mod search: checked sources (empty = all usable), per-source
+  // progress counting, skipped-unsupported count, pause/end state.
+  final Set<String> _searchSelectedSiteKeys = {};
+  int _searchTotalSites = 0;
+  int _searchDoneSites = 0;
+  int _searchSkippedSites = 0;
+  bool _searchStopped = false;
+  bool _searchPaused = false;
   int _searchEpoch = 0;
   StreamSubscription<(CmsSite, List<CmsVideo>)>? _searchSubscription;
   final ValueNotifier<int> _searchStateRevision = ValueNotifier<int>(0);
@@ -4031,7 +4040,8 @@ class _AdaptiveShellState extends State<AdaptiveShell>
       });
     }
   }
-  Future<void> _runGlobalSearch(String keyword) async {
+  Future<void> _runGlobalSearch(String keyword,
+      {bool forceAllSites = false}) async {
     final trimmed = keyword.trim();
     if (trimmed.isEmpty || _config == null) return;
     final epoch = ++_searchEpoch;
@@ -4051,16 +4061,41 @@ class _AdaptiveShellState extends State<AdaptiveShell>
             ...allSites.where((s) => '${s.subscriptionId}:${s.key}' != _searchSiteFilterKey),
           ]
         : allSites;
+    // mod search: Windows runs its own concurrent loop so every source
+    // completion (hit, empty, or error) can be counted for the progress
+    // line; searchAcrossSites only emits non-empty batches, so it cannot
+    // count empty-result sources. Other platforms keep the stream path.
+    final windowsUi =
+        isWindowsDesktopUi && WindowsAppearanceScope.maybeOf(context) != null;
+    final checkedKeys =
+        forceAllSites ? const <String>{} : _searchSelectedSiteKeys;
+    final candidates = checkedKeys.isEmpty
+        ? orderedSites
+        : orderedSites
+            .where((s) => checkedKeys.contains(modSearchSiteKey(s)))
+            .toList();
+    final runnableSites = candidates.where(modIsSearchRunnable).toList();
     setState(() {
       _searching = true;
       _searchResults.clear();
       _searchNotices.clear();
       _searchVerificationSites.clear();
       if (!hasSelectedSite) _searchSiteFilterKey = '';
+      if (forceAllSites) _searchSelectedSiteKeys.clear();
       _searchKeyword = trimmed;
       _searchPerformed = true;
+      _searchTotalSites = windowsUi ? runnableSites.length : 0;
+      _searchDoneSites = 0;
+      _searchSkippedSites =
+          windowsUi ? candidates.length - runnableSites.length : 0;
+      _searchStopped = false;
+      _searchPaused = false;
     });
     _notifySearchUi();
+    if (windowsUi) {
+      await _runModWindowsSearch(runnableSites, trimmed, epoch);
+      return;
+    }
     _searchSubscription = widget.client
         .searchAcrossSites(
           orderedSites,
@@ -4106,6 +4141,88 @@ class _AdaptiveShellState extends State<AdaptiveShell>
           },
         );
   }
+  /// mod search (Windows): concurrent per-source search with honest
+  /// progress counting. Pause/end bumps the epoch, so in-flight
+  /// completions are dropped and already-found results are kept.
+  Future<void> _runModWindowsSearch(
+      List<CmsSite> sites, String keyword, int epoch) async {
+    var next = 0;
+    Future<void> worker() async {
+      while (true) {
+        if (!mounted || epoch != _searchEpoch) return;
+        // Opening a detail page stops the search (same as the stream
+        // path, which _openVideoDetail cancels via the subscription).
+        if (!(ModalRoute.of(context)?.isCurrent ?? true)) {
+          if (_searching) {
+            setState(() {
+              _searching = false;
+              _searchStopped = true;
+            });
+            _notifySearchUi();
+          }
+          return;
+        }
+        if (next >= sites.length) return;
+        final site = sites[next++];
+        try {
+          final listing = await widget.client
+              .fetchSearch(site, keyword)
+              .timeout(Duration(
+                  seconds: (site.isCatPaw ||
+                          site.api.toLowerCase().endsWith('.js'))
+                      ? 20
+                      : 12));
+          if (!mounted || epoch != _searchEpoch) return;
+          setState(() {
+            final key = '${site.subscriptionId}:${site.key}';
+            _searchNotices.remove(key);
+            _searchVerificationSites.remove(key);
+            for (final v in listing.videos) {
+              _searchResults.add((site, v));
+            }
+            _searchDoneSites++;
+          });
+        } catch (error) {
+          if (!mounted || epoch != _searchEpoch) return;
+          setState(() {
+            _searchNotices['${site.subscriptionId}:${site.key}'] =
+                '${_searchSourceLabel(site)}：${searchSourceNotice(error)}';
+            if (CmsClient.needsSourceVerification(site, error)) {
+              _searchVerificationSites['${site.subscriptionId}:${site.key}'] =
+                  site;
+            }
+            _searchDoneSites++;
+          });
+        }
+        _notifySearchUi();
+      }
+    }
+
+    await Future.wait([
+      for (var i = 0; i < math.min(8, sites.length); i++) worker(),
+    ]);
+    if (mounted && epoch == _searchEpoch && _searching) {
+      setState(() => _searching = false);
+      _notifySearchUi();
+    }
+  }
+
+  /// mod search: 暂停/结束 — cancel the running search, keep results.
+  void _stopGlobalSearch({required bool paused}) {
+    _searchEpoch++;
+    final activeSub = _searchSubscription;
+    _searchSubscription = null;
+    if (activeSub != null) {
+      unawaited(activeSub.cancel());
+    }
+    setState(() {
+      _searching = false;
+      _searchStopped = true;
+      _searchPaused = paused;
+    });
+    _notifySearchUi();
+  }
+
   void _resetGlobalSearch() {
     _searchEpoch++;
     final activeSub = _searchSubscription;
@@ -4121,6 +4238,12 @@ class _AdaptiveShellState extends State<AdaptiveShell>
       _searchResults.clear();
       _searchNotices.clear();
       _searchVerificationSites.clear();
+      _searchSelectedSiteKeys.clear();
+      _searchTotalSites = 0;
+      _searchDoneSites = 0;
+      _searchSkippedSites = 0;
+      _searchStopped = false;
+      _searchPaused = false;
     });
     _notifySearchUi();
   }
