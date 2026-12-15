@@ -17,6 +17,7 @@ import '../../core/windows_video_quality.dart';
 import '../apple_theme.dart';
 import '../ios_liquid_glass.dart';
 import '../windows_appearance.dart';
+import 'package:window_manager/window_manager.dart';
 
 /// Desktop keyboard arrow hold fast-forward / rewind preview capsule.
 class DesktopScrubPreviewCapsule extends StatelessWidget {
@@ -200,6 +201,9 @@ class DesktopPlayerHud extends StatefulWidget {
   final String switchSourceLabel;
   final VoidCallback onSpeedTap;
   final VoidCallback onSubtitlesTap;
+  final VoidCallback? onAudioTap;
+  final VoidCallback? onAspectTap;
+  final VoidCallback? onSkipTap;
   final VoidCallback onSleepTimerTap;
   final VoidCallback onToggleMore;
   final VoidCallback? onCloseMore;
@@ -258,6 +262,9 @@ class DesktopPlayerHud extends StatefulWidget {
     this.switchSourceLabel = '换源',
     required this.onSpeedTap,
     required this.onSubtitlesTap,
+    this.onAudioTap,
+    this.onAspectTap,
+    this.onSkipTap,
     required this.onSleepTimerTap,
     required this.onToggleMore,
     this.onCloseMore,
@@ -270,6 +277,7 @@ class DesktopPlayerHud extends StatefulWidget {
 }
 
 class _DesktopPlayerHudState extends State<DesktopPlayerHud> {
+  bool _alwaysOnTop = false;
   _DesktopHudQuickMenu? _activeQuickMenu;
   final GlobalKey _bottomControlsKey = GlobalKey();
   double _lastReportedBottomHeight = -1.0;
@@ -619,6 +627,55 @@ class _DesktopPlayerHudState extends State<DesktopPlayerHud> {
               ),
             ),
           ),
+          // Yumilo-style window controls: 置顶/最小化/还原/关闭.
+          if (!widget.embedded)
+            Positioned(
+              right: 16,
+              top: 12 + widget.topSafeInset,
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                iconAction(
+                  icon: _alwaysOnTop
+                      ? CupertinoIcons.pin_fill
+                      : CupertinoIcons.pin,
+                  tooltip: _alwaysOnTop ? '取消置顶' : '窗口置顶',
+                  highlighted: _alwaysOnTop,
+                  onPressed: () async {
+                    final next = !_alwaysOnTop;
+                    try {
+                      await windowManager.setAlwaysOnTop(next);
+                    } catch (_) {}
+                    if (mounted) setState(() => _alwaysOnTop = next);
+                  },
+                ),
+                iconAction(
+                  icon: CupertinoIcons.minus,
+                  tooltip: '最小化',
+                  onPressed: () async {
+                    try {
+                      await windowManager.minimize();
+                    } catch (_) {}
+                  },
+                ),
+                iconAction(
+                  icon: CupertinoIcons.rectangle_on_rectangle,
+                  tooltip: '还原/最大化',
+                  onPressed: () async {
+                    try {
+                      if (await windowManager.isMaximized()) {
+                        await windowManager.restore();
+                      } else {
+                        await windowManager.maximize();
+                      }
+                    } catch (_) {}
+                  },
+                ),
+                iconAction(
+                  icon: CupertinoIcons.xmark,
+                  tooltip: '关闭播放器',
+                  onPressed: widget.onExit,
+                ),
+              ]),
+            ),
           // Center canvas transport controls: Rewind 15s, Play/Pause, Forward 15s
           Positioned.fill(
             child: Center(
@@ -722,25 +779,27 @@ class _DesktopPlayerHudState extends State<DesktopPlayerHud> {
                               widget.onSpeedTap,
                               highlighted: widget.normalSpeed != 1.0,
                             ),
+                          // Yumilo order: 弹幕/音轨/字幕/选集/画面比例/
+                          // 片头片尾/播放设置/全屏. Each opens its panel;
+                          // quality/loudness/Anime4K/定时/换源 live in
+                          // the 播放设置 (more) popover.
                           if (visibility.showDanmu)
                             barButton(
                               widget.danmuEnabled ? '弹幕开' : '弹幕',
                               widget.danmuEnabled
                                   ? CupertinoIcons.chat_bubble_text_fill
                                   : CupertinoIcons.chat_bubble_text,
-                              widget.onDanmuToggle!,
+                              widget.onDanmuSettingsTap ??
+                                  widget.onDanmuToggle!,
                               highlighted: widget.danmuEnabled,
-                              key: const Key('desktop-danmu-toggle-button'),
-                            ),
-                          // Mod: direct danmu settings entry next to the
-                          // toggle (like the mobile player), no deep menu.
-                          if (visibility.showDanmu &&
-                              widget.onDanmuSettingsTap != null)
-                            barButton(
-                              '弹幕设置',
-                              CupertinoIcons.slider_horizontal_3,
-                              widget.onDanmuSettingsTap!,
                               key: const Key('desktop-danmu-settings-button'),
+                            ),
+                          if (widget.onAudioTap != null)
+                            barButton(
+                              '音轨',
+                              CupertinoIcons.music_note_2,
+                              widget.onAudioTap!,
+                              key: const Key('desktop-audio-button'),
                             ),
                           if (visibility.showSubtitles)
                             barButton(
@@ -748,75 +807,28 @@ class _DesktopPlayerHudState extends State<DesktopPlayerHud> {
                               CupertinoIcons.captions_bubble,
                               widget.onSubtitlesTap,
                             ),
-                          if (visibility.showVideoQuality)
-                            barButton(
-                              resolvedQualityLabel,
-                              CupertinoIcons.sparkles,
-                              () {
-                                if (widget.onVideoQualityTap != null) {
-                                  if (_activeQuickMenu != null) {
-                                    setState(() => _activeQuickMenu = null);
-                                  }
-                                  widget.onVideoQualityTap!();
-                                } else {
-                                  _toggleQuickMenu(
-                                      _DesktopHudQuickMenu.quality);
-                                }
-                              },
-                              highlighted: resolvedQualityActive,
-                              key: const Key('desktop-video-quality-button'),
-                            ),
-                          if (visibility.showAudioLoudness)
-                            barButton(
-                              resolvedLoudnessLabel,
-                              CupertinoIcons.waveform,
-                              () {
-                                if (widget.onAudioLoudnessTap != null) {
-                                  if (_activeQuickMenu != null) {
-                                    setState(() => _activeQuickMenu = null);
-                                  }
-                                  widget.onAudioLoudnessTap!();
-                                } else {
-                                  _toggleQuickMenu(
-                                      _DesktopHudQuickMenu.loudness);
-                                }
-                              },
-                              highlighted: resolvedLoudnessActive,
-                              key: const Key('desktop-audio-loudness-button'),
-                            ),
-                          if (visibility.showAnime4k)
-                            barButton(
-                              widget.anime4kLabel,
-                              CupertinoIcons.wand_stars,
-                              widget.onAnime4kTap!,
-                              highlighted: widget.anime4kActive,
-                              key: const Key('desktop-anime4k-button'),
-                            ),
-                          if (visibility.showSleepTimer)
-                            barButton(
-                              widget.sleepTimerActive
-                                  ? widget.sleepTimerLabel
-                                  : '定时',
-                              CupertinoIcons.moon_zzz_fill,
-                              widget.onSleepTimerTap,
-                              highlighted: widget.sleepTimerActive,
-                              key: const Key('desktop-sleep-timer-button'),
-                            ),
                           barButton(
                             widget.isLive ? '信号' : '选集',
                             CupertinoIcons.list_bullet,
                             widget.onEpisodesTap,
                           ),
-                          if (!widget.isLive && widget.onSwitchSourceTap != null)
+                          if (widget.onAspectTap != null)
                             barButton(
-                              widget.switchSourceLabel,
-                              CupertinoIcons.arrow_2_squarepath,
-                              widget.onSwitchSourceTap!,
-                              key: const Key('desktop-switch-source-button'),
+                              '画面比例',
+                              CupertinoIcons.crop,
+                              widget.onAspectTap!,
+                              key: const Key('desktop-aspect-button'),
+                            ),
+                          if (!widget.isLive && widget.onSkipTap != null)
+                            barButton(
+                              '片头片尾',
+                              CupertinoIcons.forward_end_alt_fill,
+                              widget.onSkipTap!,
+                              key: const Key('desktop-skip-button'),
                             ),
                           barButton(
-                            '更多',
-                            CupertinoIcons.ellipsis,
+                            '播放设置',
+                            CupertinoIcons.gear_alt,
                             () {
                               if (_activeQuickMenu != null) {
                                 setState(() => _activeQuickMenu = null);

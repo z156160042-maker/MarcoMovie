@@ -12948,6 +12948,9 @@ class _PlayerScreenState extends State<PlayerScreen>
       onSwitchSourceTap: _isLiveStream ? null : _showCrossSiteSourcesSheet,
       onSpeedTap: _showSpeedSheet,
       onSubtitlesTap: _showSubtitleTracksSheet,
+      onAudioTap: _showAudioTracksSheet,
+      onAspectTap: _showAspectAndStrategySheet,
+      onSkipTap: _showSkipIntroSheet,
       onSleepTimerTap: _showSleepTimerSheet,
       onToggleMore: () {
         setState(() => _windowsMoreControls = !_windowsMoreControls);
@@ -13043,6 +13046,9 @@ class _PlayerScreenState extends State<PlayerScreen>
             onEpisodesTap: _showEpisodesSheet,
             onSpeedTap: _showSpeedSheet,
             onSubtitlesTap: _showSubtitleTracksSheet,
+            onAudioTap: _showAudioTracksSheet,
+            onAspectTap: _showAspectAndStrategySheet,
+            onSkipTap: _showSkipIntroSheet,
             onSleepTimerTap: _showSleepTimerSheet,
             onToggleMore: () {
               setState(() => _windowsMoreControls = !_windowsMoreControls);
