@@ -1,0 +1,1286 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Mod port (Windows) home: phone-style hero carousel (TMDB backdrop
+// original, uncropped) + curated discovery shelves mirroring the mobile
+// home sections. Data comes from the existing Douban curated modules and
+// the user's own sources; shelves with no live data are hidden, never
+// faked. Tapping a curated item opens detail via the curated sentinel,
+// which searches only the user's own sources.
+import 'dart:async';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+import 'package:flutter/cupertino.dart';
+import 'package:flutter/material.dart';
+import '../../core/curated_discovery.dart';
+import '../../core/mod/tmdb_client.dart';
+import '../../core/models.dart';
+import '../poster_image.dart';
+import '../windows_appearance.dart';
+
+typedef ModHomeOpenVideo = void Function(CmsVideo video);
+
+String _scoreLabel(CmsVideo v) {
+  if (v.doubanScore != null) return '豆瓣 ${v.doubanScore!.toStringAsFixed(1)}';
+  if (v.rtScore != null) return '新鲜度 ${v.rtScore}%';
+  return '';
+}
+
+String _metaLabel(CmsVideo v) => [
+      v.year,
+      v.area,
+      CuratedDiscoveryService.genreFor(v),
+      _scoreLabel(v),
+    ].where((s) => s.trim().isNotEmpty).join(' · ');
+
+/// Live items only: seed placeholders carry no poster URL, so filtering
+/// on poster keeps shelves honest (hidden until real data arrives).
+List<CmsVideo> _liveItems(String moduleId) {
+  for (final spec in CuratedDiscoveryService.modules) {
+    if (spec.id == moduleId) {
+      return CuratedDiscoveryService.peekModule(spec)
+          .where((v) => v.poster.trim().isNotEmpty)
+          .toList();
+    }
+  }
+  return const [];
+}
+
+/// Entrance fade + rise, staggered by [index] (mobile shelf feel).
+class _Entrance extends StatelessWidget {
+  final int index;
+  final Widget child;
+  const _Entrance({required this.index, required this.child});
+  @override
+  Widget build(BuildContext context) {
+    if (MediaQuery.disableAnimationsOf(context)) return child;
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: Duration(milliseconds: 420 + math.min(index, 8) * 55),
+      curve: Curves.easeOutCubic,
+      builder: (context, t, child) => Opacity(
+        opacity: t,
+        child: Transform.translate(
+            offset: Offset(0, (1 - t) * 18), child: child),
+      ),
+      child: child,
+    );
+  }
+}
+
+/// Hover lift + scale for desktop cards.
+class _HoverLift extends StatefulWidget {
+  final Widget child;
+  final VoidCallback? onTap;
+  final double radius;
+  const _HoverLift({required this.child, this.onTap, this.radius = 18});
+  @override
+  State<_HoverLift> createState() => _HoverLiftState();
+}
+
+class _HoverLiftState extends State<_HoverLift> {
+  bool _hover = false;
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: AnimatedScale(
+        scale: _hover ? 1.035 : 1.0,
+        duration: const Duration(milliseconds: 180),
+        curve: Curves.easeOut,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(widget.radius),
+            boxShadow: _hover
+                ? [
+                    BoxShadow(
+                        color: Colors.black.withValues(alpha: .28),
+                        blurRadius: 22,
+                        offset: const Offset(0, 10))
+                  ]
+                : const [],
+          ),
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(widget.radius),
+              onTap: widget.onTap,
+              child: widget.child,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+Widget _poster(BuildContext context, CmsVideo v,
+        {BoxFit fit = BoxFit.cover}) =>
+    PosterImage(
+      url: v.poster,
+      title: v.title,
+      year: v.year,
+      fit: fit,
+      placeholder: ColoredBox(
+        color: winDark(context)
+            ? Colors.white.withValues(alpha: .08)
+            : const Color(0xFFE5E9F0),
+        child: Center(
+            child: Icon(CupertinoIcons.film,
+                color: winMuted(context).withValues(alpha: .5), size: 30)),
+      ),
+    );
+
+// ---------------------------------------------------------------------
+// Hero carousel
+// ---------------------------------------------------------------------
+
+class ModHomeCarousel extends StatefulWidget {
+  /// Preferred items (current source recommendations). When empty, the
+  /// carousel falls back to live curated trending items.
+  final List<CmsVideo> items;
+  final ModHomeOpenVideo onOpenSourceVideo;
+  final ModHomeOpenVideo onOpenCuratedVideo;
+  const ModHomeCarousel({
+    super.key,
+    required this.items,
+    required this.onOpenSourceVideo,
+    required this.onOpenCuratedVideo,
+  });
+  @override
+  State<ModHomeCarousel> createState() => _ModHomeCarouselState();
+}
+
+class _ModHomeCarouselState extends State<ModHomeCarousel> {
+  final _page = PageController();
+  Timer? _timer;
+  int _index = 0;
+  bool _hover = false;
+  final Map<String, String> _backdropCache = {};
+
+  List<CmsVideo> get _items {
+    final src = widget.items.take(8).toList();
+    if (src.isNotEmpty) return src;
+    final curated = _liveItems('weekly_trending');
+    return (curated.isNotEmpty ? curated : _liveItems('cn_hot'))
+        .take(8)
+        .toList();
+  }
+
+  bool get _fromCurated => widget.items.isEmpty;
+
+  @override
+  void initState() {
+    super.initState();
+    CuratedDiscoveryService.warmupRevision.addListener(_onData);
+    _startTimer();
+  }
+
+  void _onData() {
+    if (mounted) setState(() {});
+  }
+
+  void _startTimer() {
+    _timer?.cancel();
+    _timer = Timer.periodic(const Duration(seconds: 6), (_) {
+      if (!mounted || _hover || _items.length < 2) return;
+      final next = (_index + 1) % _items.length;
+      _page.animateToPage(next,
+          duration: const Duration(milliseconds: 650),
+          curve: Curves.easeOutCubic);
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _page.dispose();
+    CuratedDiscoveryService.warmupRevision.removeListener(_onData);
+    super.dispose();
+  }
+
+  /// TMDB backdrop original (uncropped); falls back to the curated
+  /// landscape still, then the poster. Resolved lazily per title.
+  Future<String> _backdropFor(CmsVideo v) async {
+    final key = '${v.id}|${v.title}';
+    final hit = _backdropCache[key];
+    if (hit != null) return hit;
+    var url = v.backdrop.trim();
+    if (url.isEmpty) {
+      try {
+        final hits = await TmdbClient.search(v.title);
+        for (final h in hits) {
+          if (h.backdropUrl.isNotEmpty) {
+            url = h.backdropUrl.replaceFirst('/w1280/', '/original/');
+            break;
+          }
+        }
+      } catch (_) {}
+    }
+    if (url.isEmpty) url = CuratedDiscoveryService.backdropFor(v);
+    _backdropCache[key] = url;
+    return url;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final items = _items;
+    if (items.isEmpty) return const SizedBox.shrink();
+    if (_index >= items.length) _index = 0;
+    return LayoutBuilder(builder: (context, box) {
+      final height = (box.maxWidth * 0.42).clamp(360.0, 540.0);
+      return MouseRegion(
+        onEnter: (_) => _hover = true,
+        onExit: (_) => _hover = false,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(26),
+          child: SizedBox(
+            height: height,
+            child: Stack(children: [
+              PageView.builder(
+                controller: _page,
+                itemCount: items.length,
+                onPageChanged: (i) => setState(() => _index = i),
+                itemBuilder: (context, i) => _slide(items[i]),
+              ),
+              if (items.length > 1) ...[
+                Positioned(
+                  left: 18,
+                  top: 0,
+                  bottom: 0,
+                  child: Center(child: _arrow(CupertinoIcons.chevron_left, -1)),
+                ),
+                Positioned(
+                  right: 18,
+                  top: 0,
+                  bottom: 0,
+                  child:
+                      Center(child: _arrow(CupertinoIcons.chevron_right, 1)),
+                ),
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 16,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      for (var i = 0; i < items.length; i++)
+                        GestureDetector(
+                          onTap: () => _page.animateToPage(i,
+                              duration: const Duration(milliseconds: 500),
+                              curve: Curves.easeOutCubic),
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 300),
+                            margin: const EdgeInsets.symmetric(horizontal: 3),
+                            width: i == _index ? 22 : 7,
+                            height: 7,
+                            decoration: BoxDecoration(
+                              color: i == _index
+                                  ? Colors.white
+                                  : Colors.white.withValues(alpha: .45),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ]),
+          ),
+        ),
+      );
+    });
+  }
+
+  Widget _arrow(IconData icon, int dir) {
+    return Material(
+      color: Colors.black.withValues(alpha: .38),
+      shape: const CircleBorder(),
+      child: InkWell(
+        customBorder: const CircleBorder(),
+        onTap: () {
+          final n = _items.length;
+          if (n < 2) return;
+          _page.animateToPage((_index + dir + n) % n,
+              duration: const Duration(milliseconds: 500),
+              curve: Curves.easeOutCubic);
+        },
+        child: Padding(
+          padding: const EdgeInsets.all(9),
+          child: Icon(icon, color: Colors.white, size: 18),
+        ),
+      ),
+    );
+  }
+
+  Widget _slide(CmsVideo v) {
+    final meta = _metaLabel(v);
+    return FutureBuilder<String>(
+      future: _backdropFor(v),
+      builder: (context, snap) {
+        final url = snap.data ?? CuratedDiscoveryService.backdropFor(v);
+        return Stack(fit: StackFit.expand, children: [
+          const ColoredBox(color: Color(0xFF10141C)),
+          // Ambient blurred fill from the same frame (no crop of the
+          // main image itself).
+          if (url.isNotEmpty)
+            ImageFiltered(
+              imageFilter: ui.ImageFilter.blur(sigmaX: 28, sigmaY: 28),
+              child: PosterImage(
+                url: url,
+                title: v.title,
+                fit: BoxFit.cover,
+                placeholder: const ColoredBox(color: Color(0xFF10141C)),
+              ),
+            ),
+          // Main backdrop: original frame, fully visible, uncropped.
+          if (url.isNotEmpty)
+            Align(
+              alignment: Alignment.centerRight,
+              child: PosterImage(
+                url: url,
+                title: v.title,
+                fit: BoxFit.contain,
+                alignment: Alignment.centerRight,
+                placeholder: const SizedBox.shrink(),
+              ),
+            ),
+          const DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.centerLeft,
+                end: Alignment.centerRight,
+                colors: [
+                  Color(0xE60A0D12),
+                  Color(0x990A0D12),
+                  Color(0x1A0A0D12),
+                ],
+                stops: [0.0, 0.45, 0.85],
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(44, 36, 44, 48),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: .16),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                        color: Colors.white.withValues(alpha: .22)),
+                  ),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    const Icon(CupertinoIcons.sparkles,
+                        color: Color(0xFF7DD3FC), size: 13),
+                    const SizedBox(width: 6),
+                    Text(
+                      _fromCurated ? '豆瓣近期热榜 · 电影' : '豆瓣近期热榜',
+                      style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600),
+                    ),
+                  ]),
+                ),
+                const SizedBox(height: 16),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 560),
+                  child: Text(
+                    v.title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 44,
+                      height: 1.15,
+                      letterSpacing: -0.5,
+                      fontWeight: FontWeight.w700,
+                      shadows: [
+                        Shadow(color: Colors.black54, blurRadius: 18)
+                      ],
+                    ),
+                  ),
+                ),
+                if (meta.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  Text(meta,
+                      style: const TextStyle(
+                          color: Color(0xE6FFFFFF), fontSize: 14)),
+                ],
+                const SizedBox(height: 22),
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFF2E7CF6),
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 26, vertical: 14),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(999)),
+                  ),
+                  onPressed: () => _fromCurated
+                      ? widget.onOpenCuratedVideo(v)
+                      : widget.onOpenSourceVideo(v),
+                  icon: const Icon(CupertinoIcons.play_fill, size: 15),
+                  label: const Text('立即观看',
+                      style:
+                          TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                ),
+              ],
+            ),
+          ),
+        ]);
+      },
+    );
+  }
+}
+
+// ---------------------------------------------------------------------
+// Curated shelves
+// ---------------------------------------------------------------------
+
+class ModHomeSections extends StatefulWidget {
+  final ModHomeOpenVideo onOpenCuratedVideo;
+  final ModHomeOpenVideo onOpenSourceVideo;
+  final List<CmsVideo> sourceVideos;
+  final VoidCallback onOpenSettings;
+  final VoidCallback onBrowseAll;
+  const ModHomeSections({
+    super.key,
+    required this.onOpenCuratedVideo,
+    required this.onOpenSourceVideo,
+    required this.sourceVideos,
+    required this.onOpenSettings,
+    required this.onBrowseAll,
+  });
+  @override
+  State<ModHomeSections> createState() => _ModHomeSectionsState();
+}
+
+class _ModHomeSectionsState extends State<ModHomeSections> {
+  String _sourceFilter = '推荐';
+
+  @override
+  void initState() {
+    super.initState();
+    CuratedDiscoveryService.warmupRevision.addListener(_onData);
+    if (!CuratedDiscoveryService.isInitialized) {
+      unawaited(CuratedDiscoveryService.warmFromDisk());
+    }
+    unawaited(CuratedDiscoveryService.refreshAllModules(
+        onModuleUpdated: _onData));
+  }
+
+  void _onData() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    CuratedDiscoveryService.warmupRevision.removeListener(_onData);
+    super.dispose();
+  }
+
+  Widget _header(String title, {String badge = '', VoidCallback? onAll}) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 30, bottom: 14),
+      child: Row(children: [
+        Text(title,
+            style: TextStyle(
+                color: winInk(context),
+                fontSize: 21,
+                fontWeight: FontWeight.w700)),
+        if (badge.isNotEmpty) ...[
+          const SizedBox(width: 10),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+            decoration: BoxDecoration(
+              color: winAccent(context).withValues(alpha: .14),
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Text(badge,
+                style: TextStyle(
+                    color: winAccent(context),
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600)),
+          ),
+        ],
+        const Spacer(),
+        if (onAll != null)
+          TextButton.icon(
+            onPressed: onAll,
+            icon: const Icon(CupertinoIcons.chevron_right, size: 13),
+            label: const Text('全部'),
+          ),
+      ]),
+    );
+  }
+
+  void _openCollection(String title, List<CmsVideo> items) {
+    if (items.isEmpty) return;
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => Dialog(
+        backgroundColor:
+            winDark(context) ? const Color(0xFF171C26) : Colors.white,
+        shape:
+            RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 980, maxHeight: 720),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(24, 20, 24, 20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(children: [
+                  Expanded(
+                    child: Text(title,
+                        style: TextStyle(
+                            color: winInk(context),
+                            fontSize: 20,
+                            fontWeight: FontWeight.w700)),
+                  ),
+                  IconButton(
+                    icon: Icon(CupertinoIcons.xmark, color: winMuted(context)),
+                    onPressed: () => Navigator.of(dialogContext).pop(),
+                  ),
+                ]),
+                const SizedBox(height: 6),
+                Text('点选后自动在你的片源里匹配播放',
+                    style: TextStyle(color: winMuted(context), fontSize: 12.5)),
+                const SizedBox(height: 16),
+                Expanded(
+                  child: GridView.builder(
+                    gridDelegate:
+                        const SliverGridDelegateWithMaxCrossAxisExtent(
+                      maxCrossAxisExtent: 150,
+                      mainAxisSpacing: 18,
+                      crossAxisSpacing: 16,
+                      childAspectRatio: 0.5,
+                    ),
+                    itemCount: items.length,
+                    itemBuilder: (context, i) => _posterCard(items[i],
+                        rank: i + 1, onTap: () {
+                      Navigator.of(dialogContext).pop();
+                      widget.onOpenCuratedVideo(items[i]);
+                    }),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _posterCard(CmsVideo v,
+      {int? rank, double width = 148, VoidCallback? onTap}) {
+    return SizedBox(
+      width: width,
+      child: _HoverLift(
+        radius: 16,
+        onTap: onTap ?? () => widget.onOpenCuratedVideo(v),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          AspectRatio(
+            aspectRatio: 2 / 3,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(16),
+              child: Stack(fit: StackFit.expand, children: [
+                _poster(context, v),
+                if (rank != null)
+                  Positioned(
+                    left: 8,
+                    top: 8,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFE4572E),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(rank.toString().padLeft(2, '0'),
+                          style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700)),
+                    ),
+                  ),
+                if (_scoreLabel(v).isNotEmpty)
+                  Positioned(
+                    right: 8,
+                    top: 8,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 7, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: .55),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                          v.doubanScore != null
+                              ? '豆 ${v.doubanScore!.toStringAsFixed(1)}'
+                              : '${v.rtScore}%',
+                          style: const TextStyle(
+                              color: Color(0xFFFFC24B),
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w700)),
+                    ),
+                  ),
+              ]),
+            ),
+          ),
+          const SizedBox(height: 9),
+          Text(v.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                  color: winInk(context),
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600)),
+          const SizedBox(height: 3),
+          Text(
+              [v.year, CuratedDiscoveryService.genreFor(v)]
+                  .where((s) => s.isNotEmpty)
+                  .join(' · '),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: winMuted(context), fontSize: 11.5)),
+        ]),
+      ),
+    );
+  }
+
+  Widget _hScroll(List<Widget> children) {
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      physics: const BouncingScrollPhysics(),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (var i = 0; i < children.length; i++) ...[
+            if (i > 0) const SizedBox(width: 16),
+            _Entrance(index: i, child: children[i]),
+          ],
+        ],
+      ),
+    );
+  }
+
+  // 光影风向标: 16:9 landscape frames.
+  Widget? _widescreen() {
+    final items = _liveItems('weekly_trending');
+    if (items.isEmpty) return null;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      _header('光影风向标',
+          onAll: () => _openCollection('光影风向标', items)),
+      _hScroll([
+        for (final v in items.take(10))
+          SizedBox(
+            width: 330,
+            child: _HoverLift(
+              radius: 18,
+              onTap: () => widget.onOpenCuratedVideo(v),
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    AspectRatio(
+                      aspectRatio: 16 / 9,
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(18),
+                        child: Stack(fit: StackFit.expand, children: [
+                          PosterImage(
+                            url: CuratedDiscoveryService.backdropFor(v),
+                            title: v.title,
+                            year: v.year,
+                            fit: BoxFit.cover,
+                            placeholder: _poster(context, v),
+                          ),
+                          if (_scoreLabel(v).isNotEmpty)
+                            Positioned(
+                              right: 10,
+                              top: 10,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 8, vertical: 3),
+                                decoration: BoxDecoration(
+                                  color: Colors.black.withValues(alpha: .55),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Text(_scoreLabel(v),
+                                    style: const TextStyle(
+                                        color: Color(0xFFFFC24B),
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w700)),
+                              ),
+                            ),
+                        ]),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Text(v.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                            color: winInk(context),
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 3),
+                    Text(_metaLabel(v),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style:
+                            TextStyle(color: winMuted(context), fontSize: 12)),
+                  ]),
+            ),
+          ),
+      ]),
+    ]);
+  }
+
+  // 近期热榜策划: one big editorial card + small collection cards.
+  Widget? _editorial() {
+    final cnHot = _liveItems('cn_hot');
+    final collections = <(String, String, List<CmsVideo>)>[
+      ('近期热追 · 全球剧集', 'cn_hot', cnHot),
+      ('当月欢笑 · 热门综艺', 'cn_variety', _liveItems('cn_variety')),
+      ('高分必刷 · 影迷片单', 'douban_top', _liveItems('douban_top')),
+      ('口碑风向 · 全球严选', 'rotten_tomatoes',
+          _liveItems('rotten_tomatoes')),
+    ].where((c) => c.$3.isNotEmpty).toList();
+    if (collections.isEmpty) return null;
+    final big = collections.first;
+    final hero = big.$3.first;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      _header('近期热榜策划', badge: '实时更新'),
+      LayoutBuilder(builder: (context, box) {
+        final wide = box.maxWidth >= 900;
+        final bigCard = _HoverLift(
+          radius: 22,
+          onTap: () => _openCollection(big.$1, big.$3),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(22),
+            child: SizedBox(
+              height: wide ? 430 : 340,
+              child: Stack(fit: StackFit.expand, children: [
+                PosterImage(
+                  url: CuratedDiscoveryService.backdropFor(hero),
+                  title: hero.title,
+                  year: hero.year,
+                  fit: BoxFit.cover,
+                  placeholder: _poster(context, hero),
+                ),
+                const DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [Color(0x00000000), Color(0xD9000000)],
+                      stops: [0.35, 1.0],
+                    ),
+                  ),
+                ),
+                Positioned(
+                  right: 16,
+                  top: 16,
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: .5),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text('共${big.$3.length}部 ›',
+                        style: const TextStyle(
+                            color: Colors.white, fontSize: 12)),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.all(22),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      Row(children: [
+                        const Icon(CupertinoIcons.sparkles,
+                            color: Color(0xFFFFC24B), size: 16),
+                        const SizedBox(width: 8),
+                        Text(big.$1,
+                            style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 22,
+                                fontWeight: FontWeight.w700)),
+                      ]),
+                      const SizedBox(height: 6),
+                      Text(hero.title,
+                          style: const TextStyle(
+                              color: Color(0xE6FFFFFF), fontSize: 14)),
+                      const SizedBox(height: 14),
+                      Row(children: [
+                        for (final v in big.$3.skip(1).take(2)) ...[
+                          Expanded(
+                            child: GestureDetector(
+                              onTap: () => widget.onOpenCuratedVideo(v),
+                              child: Row(children: [
+                                ClipRRect(
+                                  borderRadius: BorderRadius.circular(10),
+                                  child: SizedBox(
+                                      width: 74,
+                                      height: 46,
+                                      child: PosterImage(
+                                        url: CuratedDiscoveryService
+                                            .backdropFor(v),
+                                        title: v.title,
+                                        fit: BoxFit.cover,
+                                        placeholder: _poster(context, v),
+                                      )),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(v.title,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 13.5,
+                                              fontWeight: FontWeight.w600)),
+                                      Text(_metaLabel(v),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                              color: Color(0xBFFFFFFF),
+                                              fontSize: 11.5)),
+                                    ],
+                                  ),
+                                ),
+                              ]),
+                            ),
+                          ),
+                          const SizedBox(width: 16),
+                        ],
+                      ]),
+                    ],
+                  ),
+                ),
+              ]),
+            ),
+          ),
+        );
+        final smallCards = [
+          for (final c in collections.skip(1))
+            _HoverLift(
+              radius: 20,
+              onTap: () => _openCollection(c.$1, c.$3),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(20),
+                child: SizedBox(
+                  height: wide ? 136 : 120,
+                  child: Stack(fit: StackFit.expand, children: [
+                    PosterImage(
+                      url: CuratedDiscoveryService.backdropFor(c.$3.first),
+                      title: c.$3.first.title,
+                      fit: BoxFit.cover,
+                      placeholder: _poster(context, c.$3.first),
+                    ),
+                    const DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.centerLeft,
+                          end: Alignment.centerRight,
+                          colors: [Color(0xCC000000), Color(0x33000000)],
+                        ),
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.all(18),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Text(c.$1,
+                              style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.w700)),
+                          const SizedBox(height: 5),
+                          Text('共${c.$3.length}部 · ${c.$3.first.title}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                  color: Color(0xCCFFFFFF), fontSize: 12.5)),
+                        ],
+                      ),
+                    ),
+                  ]),
+                ),
+              ),
+            ),
+        ];
+        if (!wide) {
+          return Column(children: [
+            bigCard,
+            for (final card in smallCards) ...[
+              const SizedBox(height: 14),
+              card,
+            ],
+          ]);
+        }
+        return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(flex: 3, child: _Entrance(index: 0, child: bigCard)),
+          const SizedBox(width: 16),
+          Expanded(
+            flex: 2,
+            child: Column(children: [
+              for (var i = 0; i < smallCards.length; i++) ...[
+                if (i > 0) const SizedBox(height: 11),
+                _Entrance(index: i + 1, child: smallCards[i]),
+              ],
+            ]),
+          ),
+        ]);
+      }),
+    ]);
+  }
+
+  // 近期热播剧影榜: ranked posters.
+  Widget? _hotStream() {
+    final items = _liveItems('cn_hot');
+    if (items.isEmpty) return null;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      _header('近期热播剧影榜',
+          onAll: () => _openCollection('近期热播剧影榜', items)),
+      _hScroll([
+        for (var i = 0; i < math.min(items.length, 12); i++)
+          _posterCard(items[i], rank: i + 1),
+      ]),
+    ]);
+  }
+
+  // 热门分类片单: category pills with stacked posters.
+  Widget? _categories() {
+    final cats = <(String, List<CmsVideo>)>[
+      ('近期电影', _liveItems('weekly_trending')),
+      ('全球热剧', _liveItems('cn_hot')),
+      ('热门综艺', _liveItems('cn_variety')),
+      ('高分必刷', _liveItems('douban_top')),
+      ('口碑新片', _liveItems('rotten_tomatoes')),
+      ('热血超英', _liveItems('marvel')),
+    ].where((c) => c.$2.isNotEmpty).toList();
+    if (cats.isEmpty) return null;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      _header('热门分类片单'),
+      _hScroll([
+        for (final c in cats)
+          SizedBox(
+            width: 248,
+            child: _HoverLift(
+              radius: 18,
+              onTap: () => _openCollection(c.$1, c.$2),
+              child: Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: winDark(context)
+                      ? Colors.white.withValues(alpha: .06)
+                      : Colors.black.withValues(alpha: .04),
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: winSurfaceBorder(context)),
+                ),
+                child: Row(children: [
+                  SizedBox(
+                    width: 58,
+                    height: 58,
+                    child: Stack(children: [
+                      for (var i = 0; i < math.min(3, c.$2.length); i++)
+                        Positioned(
+                          left: i * 14.0,
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(9),
+                            child: SizedBox(
+                                width: 34,
+                                height: 50,
+                                child: _poster(context, c.$2[i])),
+                          ),
+                        ),
+                    ]),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(c.$1,
+                            style: TextStyle(
+                                color: winInk(context),
+                                fontSize: 15.5,
+                                fontWeight: FontWeight.w700)),
+                        const SizedBox(height: 4),
+                        Text('共${c.$2.length}部',
+                            style: TextStyle(
+                                color: winMuted(context), fontSize: 12)),
+                      ],
+                    ),
+                  ),
+                  Icon(CupertinoIcons.chevron_right,
+                      color: winMuted(context), size: 15),
+                ]),
+              ),
+            ),
+          ),
+      ]),
+    ]);
+  }
+
+  // 影业档案室: studio brand cards, tap to auto-match in user sources.
+  Widget? _studios() {
+    final studios = <(String, String, Color, List<CmsVideo>)>[
+      ('Disney+', 'PIXAR · 动画经典', const Color(0xFF123B7A),
+          _liveItems('disney')),
+      ('MARVEL', '超级英雄宇宙', const Color(0xFF7A1220), _liveItems('marvel')),
+      ('DC', '暗黑英雄宇宙', const Color(0xFF1B2430), _liveItems('dc')),
+    ].where((s) => s.$4.isNotEmpty).toList();
+    if (studios.isEmpty) return null;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      _header('影业档案室', badge: '点播自动匹配片源'),
+      _hScroll([
+        for (final s in studios)
+          SizedBox(
+            width: 380,
+            child: _HoverLift(
+              radius: 22,
+              onTap: () => _openCollection(s.$1, s.$4),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(22),
+                child: Container(
+                  height: 208,
+                  color: s.$3,
+                  child: Stack(children: [
+                    Positioned(
+                      right: -10,
+                      top: 14,
+                      bottom: 14,
+                      child: Row(children: [
+                        for (var i = 0; i < math.min(3, s.$4.length); i++)
+                          Padding(
+                            padding: const EdgeInsets.only(left: 8),
+                            child: Transform.rotate(
+                              angle: (i - 1) * 0.06,
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(12),
+                                child: SizedBox(
+                                    width: 82,
+                                    height: 180,
+                                    child: _poster(context, s.$4[i])),
+                              ),
+                            ),
+                          ),
+                      ]),
+                    ),
+                    const DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.centerLeft,
+                          end: Alignment.centerRight,
+                          colors: [Color(0xB3000000), Color(0x00000000)],
+                          stops: [0.0, 0.62],
+                        ),
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.all(22),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Text(s.$1,
+                              style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 30,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 0.4)),
+                          const SizedBox(height: 7),
+                          Text(s.$2,
+                              style: const TextStyle(
+                                  color: Color(0xD9FFFFFF), fontSize: 13)),
+                          const SizedBox(height: 12),
+                          Text('共${s.$4.length}部 ›',
+                              style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600)),
+                        ],
+                      ),
+                    ),
+                  ]),
+                ),
+              ),
+            ),
+          ),
+      ]),
+    ]);
+  }
+
+  // 口碑典藏馆: mosaic collection cards.
+  Widget? _mosaics() {
+    final heroUniverse = [..._liveItems('marvel'), ..._liveItems('dc')];
+    final cards = <(String, String, List<CmsVideo>)>[
+      ('近期高分殿堂', '近期口碑高分随榜更新', _liveItems('douban_top')),
+      ('实时热议新片', '全球热榜新鲜直击', _liveItems('rotten_tomatoes')),
+      ('英雄宇宙', '漫威 · DC 史诗巡礼', heroUniverse),
+    ].where((c) => c.$3.length >= 4).toList();
+    if (cards.isEmpty) return null;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      _header('口碑典藏馆'),
+      _hScroll([
+        for (final c in cards)
+          SizedBox(
+            width: 420,
+            child: _HoverLift(
+              radius: 22,
+              onTap: () => _openCollection(c.$1, c.$3),
+              child: Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: winDark(context)
+                      ? Colors.white.withValues(alpha: .05)
+                      : Colors.black.withValues(alpha: .035),
+                  borderRadius: BorderRadius.circular(22),
+                  border: Border.all(color: winSurfaceBorder(context)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(children: [
+                      for (var i = 0; i < 4; i++) ...[
+                        if (i > 0) const SizedBox(width: 8),
+                        Expanded(
+                          child: AspectRatio(
+                            aspectRatio: 2 / 3,
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(11),
+                              child: _poster(context, c.$3[i]),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ]),
+                    const SizedBox(height: 14),
+                    Row(children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(c.$1,
+                                style: TextStyle(
+                                    color: winInk(context),
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.w700)),
+                            const SizedBox(height: 4),
+                            Text(c.$2,
+                                style: TextStyle(
+                                    color: winMuted(context), fontSize: 12.5)),
+                          ],
+                        ),
+                      ),
+                      Container(
+                        width: 38,
+                        height: 38,
+                        decoration: const BoxDecoration(
+                          color: Color(0xFF22C55E),
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(CupertinoIcons.chevron_right,
+                            color: Colors.white, size: 17),
+                      ),
+                    ]),
+                  ],
+                ),
+              ),
+            ),
+          ),
+      ]),
+    ]);
+  }
+
+  // 片源片单: current-source grid with 推荐/设置/夸克/百度 filters.
+  Widget? _sourceShelf() {
+    if (widget.sourceVideos.isEmpty) return null;
+    final filtered = switch (_sourceFilter) {
+      '夸克网盘' => widget.sourceVideos
+          .where((v) => '${v.title}${v.remarks}'.contains('夸克'))
+          .toList(),
+      '百度网盘' => widget.sourceVideos
+          .where((v) => '${v.title}${v.remarks}'.contains('百度'))
+          .toList(),
+      _ => widget.sourceVideos,
+    };
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      _header('片源片单', onAll: widget.onBrowseAll),
+      Row(children: [
+        for (final label in ['推荐', '设置', '夸克网盘', '百度网盘']) ...[
+          Padding(
+            padding: const EdgeInsets.only(right: 10),
+            child: ChoiceChip(
+              label: Text(label),
+              selected: _sourceFilter == label,
+              onSelected: (_) {
+                if (label == '设置') {
+                  widget.onOpenSettings();
+                } else {
+                  setState(() => _sourceFilter = label);
+                }
+              },
+            ),
+          ),
+        ],
+      ]),
+      const SizedBox(height: 16),
+      if (filtered.isEmpty)
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 18),
+          child: Text('当前片源里没有$_sourceFilter内容，换个筛选或换源试试。',
+              style: TextStyle(color: winMuted(context), fontSize: 13)),
+        )
+      else
+        LayoutBuilder(builder: (context, grid) {
+          final columns = (grid.maxWidth / 170).floor().clamp(3, 10);
+          final w = (grid.maxWidth - (columns - 1) * 18) / columns;
+          return Wrap(spacing: 18, runSpacing: 20, children: [
+            for (var i = 0; i < filtered.length; i++)
+              _Entrance(
+                index: i,
+                child: _posterCard(filtered[i],
+                    width: w,
+                    onTap: () => widget.onOpenSourceVideo(filtered[i])),
+              ),
+          ]);
+        }),
+    ]);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final sections = <Widget?>[
+      _widescreen(),
+      _editorial(),
+      _hotStream(),
+      _categories(),
+      _studios(),
+      _mosaics(),
+      _sourceShelf(),
+    ].whereType<Widget>().toList();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: sections,
+    );
+  }
+}

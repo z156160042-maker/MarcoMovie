@@ -94,6 +94,19 @@ extension _WindowsShell on _AdaptiveShellState {
                                         onPressed: () =>
                                             _windowsNavigate('settings')),
                                   ]);
+                              // mod: 多仓/换源 beside the wordmark (phone
+                              // home parity), reusing existing pickers.
+                              final sourceButtons = Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    WinButton('多仓',
+                                        icon: CupertinoIcons.archivebox,
+                                        onPressed: _showDepotPickerDialog),
+                                    WinButton('换源',
+                                        icon: CupertinoIcons
+                                            .arrow_right_arrow_left,
+                                        onPressed: _showSitePickerDialog),
+                                  ]);
                               if (navBox.maxWidth < 620) {
                                 return Row(children: [
                                   brand,
@@ -110,7 +123,13 @@ extension _WindowsShell on _AdaptiveShellState {
                                   children: [
                                     Align(
                                       alignment: Alignment.centerLeft,
-                                      child: brand,
+                                      child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            brand,
+                                            const SizedBox(width: 14),
+                                            sourceButtons,
+                                          ]),
                                     ),
                                     Align(
                                       alignment: Alignment.center,
@@ -205,118 +224,78 @@ extension _WindowsShell on _AdaptiveShellState {
     if (_config == null && !_privateSessionUnlocked) return _windowsWelcome();
     if (_homeLoading && _windowsRecommendedVideos.isEmpty)
       return const Center(child: CircularProgressIndicator());
-    if (_windowsRecommendedVideos.isEmpty)
-      return _windowsEmpty(
-        _homeError == null ? '从一部影片开始' : '暂时无法加载影片',
-        _homeError ?? '选择内容来源，或搜索想看的影片。',
-        action: _homeError == null
-            ? _showSitePickerDialog
-            : _refreshCurrentHomeView,
-        button: _homeError == null ? '选择片源' : '重新加载',
-      );
     final history =
         _privateSessionUnlocked || !widget.storage.showContinueWatching
             ? <WatchHistoryEntry>[]
-            : HistoryDedupe.dedupe(_cachedWatchHistory).take(3).toList(); // mod: 按剧去重
+            : HistoryDedupe.dedupe(_cachedWatchHistory).take(10).toList();
     final showHero = widget.storage.showHeroBanner;
-    return LayoutBuilder(builder: (context, box) {
-      final contentWidth = (box.maxWidth - pad * 2).clamp(320.0, 4096.0);
-      final sideHistory =
-          contentWidth >= 1020 && showHero && history.isNotEmpty;
-      final historyWidth = contentWidth >= 1520 ? 344.0 : 316.0;
-      final heroHeight = contentWidth >= 1520
-          ? 292.0
-          : (contentWidth >= 960 ? 276.0 : 252.0);
-      final heroAreaWidth = sideHistory
-          ? (contentWidth - historyWidth - 18.0)
-          : contentWidth;
-      final maxHeroSlots = (heroAreaWidth / 380.0).floor().clamp(1, 4);
-      final heroCount = !showHero || _windowsRecommendedVideos.isEmpty
-          ? 0
-          : _windowsRecommendedVideos.length <= 1
-              ? 1
-              : math.min(
-                  maxHeroSlots,
-                  math.max(1, _windowsRecommendedVideos.length - 1),
-                );
-      final heroVideos = _windowsRecommendedVideos.take(heroCount).toList();
-      final gridVideos =
-          heroCount > 0 && _windowsRecommendedVideos.length > heroCount
-              ? _windowsRecommendedVideos.skip(heroCount).toList()
-              : _windowsRecommendedVideos;
-      return ListView(padding: EdgeInsets.fromLTRB(pad, 0, pad, 24), children: [
-        if (showHero && heroVideos.isNotEmpty)
-          SizedBox(
-            key: const ValueKey('windows-home-hero-row'),
-            height: heroHeight,
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      for (var i = 0; i < heroVideos.length; i++) ...[
-                        if (i > 0) const SizedBox(width: 14),
-                        Expanded(
-                          child: _windowsHeroCard(
-                            heroVideos[i],
-                            index: i,
-                            primary: i == 0,
-                            compact: heroVideos.length >= 3 ||
-                                heroAreaWidth / heroVideos.length < 430,
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-                if (sideHistory) ...[
-                  const SizedBox(width: 18),
-                  SizedBox(
-                    width: historyWidth,
-                    child: _windowsContinueWatching(
-                      history,
-                      fillHeight: true,
-                    ),
-                  ),
-                ],
+    // mod home redesign: phone-style carousel + curated shelves. The
+    // carousel falls back to live curated trending when the current
+    // source has no recommendations; shelves hide when data is absent.
+    return ListView(padding: EdgeInsets.fromLTRB(pad, 0, pad, 32), children: [
+      if (showHero)
+        ModHomeCarousel(
+          items: _windowsRecommendedVideos,
+          onOpenSourceVideo: (video) {
+            if (_activeSite != null) _openVideoDetail(_activeSite!, video);
+          },
+          onOpenCuratedVideo: (video) => _openVideoDetail(
+              CuratedDiscoveryService.curatedSiteSentinel, video),
+        ),
+      if (history.isNotEmpty) ...[
+        Padding(
+          padding: const EdgeInsets.only(top: 28, bottom: 14),
+          child: Row(children: [
+            Expanded(
+                child: Text('继续观看',
+                    style: TextStyle(
+                        color: winInk(context),
+                        fontSize: 21,
+                        fontWeight: FontWeight.w700))),
+            WinButton('全部',
+                icon: CupertinoIcons.chevron_right,
+                onPressed: () => _updateWindowsState(() {
+                      _windowsPage = 'library';
+                      _librarySegment = 1;
+                    })),
+          ]),
+        ),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          physics: const BouncingScrollPhysics(),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (var i = 0; i < history.length; i++) ...[
+                if (i > 0) const SizedBox(width: 16),
+                SizedBox(width: 152, child: _windowsHistoryCard(history[i])),
               ],
-            ),
+            ],
           ),
-        if (history.isNotEmpty && !sideHistory) ...[
-          if (showHero) const SizedBox(height: 18),
-          _windowsContinueWatching(history),
-        ],
-        if (showHero || history.isNotEmpty) const SizedBox(height: 22),
-        Row(children: [
-          Expanded(
-              child: Text('为你呈现',
-                  style: TextStyle(
-                      color: winInk(context),
-                      fontSize: 20,
-                      fontWeight: FontWeight.w600))),
-          WinButton('浏览全部',
-              icon: CupertinoIcons.chevron_right,
-              onPressed: () => _windowsNavigate('discover')),
-        ]),
-        const SizedBox(height: 12),
-        LayoutBuilder(builder: (context, grid) {
-          final targetWidth = switch (widget.storage.gridDensity) {
-            'comfortable' => 210.0,
-            'compact' => 135.0,
-            _ => 170.0,
-          };
-          final columns = (grid.maxWidth / targetWidth).floor().clamp(3, 12);
-          return Wrap(spacing: 18, runSpacing: 20, children: [
-            for (final video in gridVideos)
-              SizedBox(
-                  width: (grid.maxWidth - (columns - 1) * 18) / columns,
-                  child: _windowsVideoCard(video, _activeSite!)),
-          ]);
-        }),
-      ]);
-    });
+        ),
+      ],
+      if (!_privateSessionUnlocked && widget.storage.showCuratedDiscovery)
+        ModHomeSections(
+          sourceVideos: _windowsRecommendedVideos,
+          onOpenCuratedVideo: (video) => _openVideoDetail(
+              CuratedDiscoveryService.curatedSiteSentinel, video),
+          onOpenSourceVideo: (video) {
+            if (_activeSite != null) _openVideoDetail(_activeSite!, video);
+          },
+          onOpenSettings: () => _windowsNavigate('settings'),
+          onBrowseAll: () => _windowsNavigate('discover'),
+        )
+      else if (_windowsRecommendedVideos.isEmpty)
+        Padding(
+          padding: const EdgeInsets.only(top: 28),
+          child: _windowsEmpty(
+            '从一部影片开始',
+            '选择内容来源，或搜索想看的影片。',
+            action: _showSitePickerDialog,
+            button: '选择片源',
+          ),
+        ),
+    ]);
   }
 
   Widget _windowsContinueWatching(
