@@ -433,6 +433,7 @@ class ModSkipOverlay extends StatefulWidget {
   final String title;
   final String episodeName;
   final int episodeIndex;
+  final int episodeCount;
   final int positionSec;
   final int durationSec;
   final void Function(int sec) onSeek;
@@ -443,6 +444,7 @@ class ModSkipOverlay extends StatefulWidget {
     required this.title,
     required this.episodeName,
     required this.episodeIndex,
+    this.episodeCount = 0,
     required this.positionSec,
     required this.durationSec,
     required this.onSeek,
@@ -490,6 +492,18 @@ class _ModSkipOverlayState extends State<ModSkipOverlay> {
     _loadedKey = key;
     final parsed = SeasonEpisodeParser.parse(
         '${widget.title} ${widget.episodeName}');
+    // Movies / single-episode content: no skip-or-mark button and no
+    // auto-skip. Multi-episode lines enable it; a lone netdisk episode
+    // file still counts as a series when it carries SxxExx markers.
+    if (widget.episodeCount <= 1 && !parsed.hasSeason && !parsed.hasEpisode) {
+      if (mounted && key == _loadedKey) {
+        setState(() {
+          _window = null;
+          _loaded = true;
+        });
+      }
+      return;
+    }
     final season = parsed.season ?? 1;
     final episode = parsed.episode ?? (widget.episodeIndex + 1);
     final match = await ManualMatchStore.lookup(

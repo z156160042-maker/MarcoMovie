@@ -1336,6 +1336,10 @@ class _PlayerScreenState extends State<PlayerScreen>
     Duration? durationOverride,
   }) {
     if (!_canRunSkipCountdown || _skipCountdown.isActive) return;
+    // Mod: movies / single-episode content never auto-skip intro/outro.
+    if (_isWindowsPlayerPlatform && _currentLine.episodes.length <= 1) {
+      return;
+    }
     final pos = positionOverride ?? _position;
     final effectiveDur = durationOverride ??
         (_duration.inMilliseconds > 0
@@ -9730,6 +9734,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                                   title: _displayTitle,
                                   episodeName: _currentEpisode.name,
                                   episodeIndex: _episodeIndex,
+                                  episodeCount: _currentLine.episodes.length,
                                   positionSec: _position.inSeconds,
                                   durationSec: effectiveDurMs ~/ 1000,
                                   onSeek: (sec) =>
@@ -9949,6 +9954,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                                   title: _displayTitle,
                                   episodeName: _currentEpisode.name,
                                   episodeIndex: _episodeIndex,
+                                  episodeCount: _currentLine.episodes.length,
                                   positionSec: _position.inSeconds,
                                   durationSec: effectiveDurMs ~/ 1000,
                                   onSeek: (sec) =>
@@ -13122,7 +13128,11 @@ class _PlayerScreenState extends State<PlayerScreen>
                             ),
                           ),
                   ),
-                  if (_useEnhancedHud && _fusedSpecBadges.isNotEmpty) ...[
+                  // Mod: Windows title group already shows the full badge
+                  // row; skip the small duplicate group beside it.
+                  if (_useEnhancedHud &&
+                      _fusedSpecBadges.isNotEmpty &&
+                      !(_isWindowsPlayerPlatform && !_isLiveStream)) ...[
                     SizedBox(width: 8 * scale),
                     InlineSpecBadgeRow(
                       badges: _fusedSpecBadges,
