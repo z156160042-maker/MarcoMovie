@@ -74,6 +74,7 @@ import 'motion/ios27_springs.dart';
 import 'motion/player_enter_transition.dart';
 import 'netdisk_sheet.dart';
 import '../core/mod/history_dedupe.dart'; // mod port
+import 'mod/mod_widgets.dart'; // mod port batch 2
 import 'official_channel_notice.dart';
 import 'onboarding/onboarding_prefs.dart';
 import 'onboarding/onboarding_screen.dart';

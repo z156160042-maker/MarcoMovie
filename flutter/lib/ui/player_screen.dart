@@ -83,6 +83,7 @@ import 'series_scrape_sheet.dart';
 import 'source_verification_dialog.dart';
 import 'tv/tv_player_overlay.dart';
 import 'windows_title_bar.dart';
+import 'mod/mod_widgets.dart'; // mod port batch 2
 
 /// Explicit live playback startup phases so early audio/position events cannot
 /// masquerade as audio-only radio before track discovery completes, and
@@ -9717,6 +9718,30 @@ class _PlayerScreenState extends State<PlayerScreen>
                                       _storageReduceTransparency,
                                 ),
                               ),
+                            if (_isWindowsPlayerPlatform &&
+                                !_isLiveStream &&
+                                !_screenLocked &&
+                                !_castController.isCasting)
+                              Positioned(
+                                right: 20,
+                                bottom: _controlsVisible ? 96.0 : 28.0,
+                                child: ModSkipOverlay(
+                                  site: _activeSite.key,
+                                  title: _displayTitle,
+                                  episodeName: _currentEpisode.name,
+                                  episodeIndex: _episodeIndex,
+                                  positionSec: _position.inSeconds,
+                                  durationSec: effectiveDurMs ~/ 1000,
+                                  onSeek: (sec) =>
+                                      _seekPlayer(Duration(seconds: sec)),
+                                  danmuLoader: () => [
+                                    for (final item in _danmuCache
+                                            ?.allCachedItems ??
+                                        const [])
+                                      (item.timeMs ~/ 1000, item.text),
+                                  ],
+                                ),
+                              ),
                             if (_screenLocked && _lockButtonVisible)
                               _buildLockedOverlay(context),
                             if (_useEnhancedHud &&
@@ -9910,6 +9935,30 @@ class _PlayerScreenState extends State<PlayerScreen>
                                         widget.storage.tvUiMode,
                                       ),
                                   child: _buildAppleChromeOverlay(ctx),
+                                ),
+                              ),
+                            if (_isWindowsPlayerPlatform &&
+                                !_isLiveStream &&
+                                !_screenLocked &&
+                                !_castController.isCasting)
+                              Positioned(
+                                right: 20,
+                                bottom: _controlsVisible ? 96.0 : 28.0,
+                                child: ModSkipOverlay(
+                                  site: _activeSite.key,
+                                  title: _displayTitle,
+                                  episodeName: _currentEpisode.name,
+                                  episodeIndex: _episodeIndex,
+                                  positionSec: _position.inSeconds,
+                                  durationSec: effectiveDurMs ~/ 1000,
+                                  onSeek: (sec) =>
+                                      _seekPlayer(Duration(seconds: sec)),
+                                  danmuLoader: () => [
+                                    for (final item in _danmuCache
+                                            ?.allCachedItems ??
+                                        const [])
+                                      (item.timeMs ~/ 1000, item.text),
+                                  ],
                                 ),
                               ),
                             // Persistent slim bottom progress bar when HUD is hidden.
@@ -13053,17 +13102,25 @@ class _PlayerScreenState extends State<PlayerScreen>
               Row(
                 children: [
                   Flexible(
-                    child: Text(
-                      _displayTitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: AppleColors.labelPrimary,
-                        fontSize: 16.5 * scale,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: -0.3,
-                      ),
-                    ),
+                    child: _isWindowsPlayerPlatform && !_isLiveStream
+                        ? ModBadgeTitleLoader(
+                            title: _displayTitle,
+                            episodeName: _currentEpisode.name,
+                            badges: [
+                              for (final b in _fusedSpecBadges) b.label
+                            ],
+                          )
+                        : Text(
+                            _displayTitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: AppleColors.labelPrimary,
+                              fontSize: 16.5 * scale,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: -0.3,
+                            ),
+                          ),
                   ),
                   if (_useEnhancedHud && _fusedSpecBadges.isNotEmpty) ...[
                     SizedBox(width: 8 * scale),

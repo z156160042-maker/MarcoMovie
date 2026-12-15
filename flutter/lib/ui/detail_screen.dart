@@ -52,6 +52,7 @@ import 'mod/independent_player_window.dart'; // mod port
 import '../core/mod/mod_prefs.dart'; // mod port
 import 'mod/mod_widgets.dart'; // mod port
 import '../core/mod/manual_match_store.dart'; // mod port
+import '../core/mod/season_episode_parser.dart'; // mod port
 import 'windows_title_bar.dart';
 part 'windows_detail.dart';
 

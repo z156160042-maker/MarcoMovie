@@ -2097,6 +2097,8 @@ extension _WindowsShell on _AdaptiveShellState {
         const SizedBox(height: 22),
         _buildPlaybackSettingsSection(
             context, () => _updateWindowsState(() {})),
+        const SizedBox(height: 22),
+        const ModSettingsSection(), // mod: 独立窗口/最小化/自动更新/片头恢复
       ]);
     if (_windowsSettings == '更多设置')
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -2555,23 +2557,30 @@ extension _WindowsShell on _AdaptiveShellState {
                       child: Stack(
                         fit: StackFit.expand,
                         children: [
-                          PosterImage(
-                            url: group.poster,
-                            title: site.isEffectivelyPrivate
-                                ? ''
-                                : group.displayTitle,
-                            year: group.year,
-                            placeholder: const ColoredBox(
-                              color: Color(0xFF1A202C),
-                              child: Center(
-                                child: Icon(
-                                  CupertinoIcons.film,
-                                  color: Color(0x44FFFFFF),
-                                  size: 30,
+                          if (group.poster.trim().isEmpty &&
+                              !site.isEffectivelyPrivate)
+                            ModMatchedPosterThumb(
+                              title: group.displayTitle,
+                              label: group.displayTitle,
+                            )
+                          else
+                            PosterImage(
+                              url: group.poster,
+                              title: site.isEffectivelyPrivate
+                                  ? ''
+                                  : group.displayTitle,
+                              year: group.year,
+                              placeholder: const ColoredBox(
+                                color: Color(0xFF1A202C),
+                                child: Center(
+                                  child: Icon(
+                                    CupertinoIcons.film,
+                                    color: Color(0x44FFFFFF),
+                                    size: 30,
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
                           // Top-left aggregated source badge pill
                           Positioned(
                             top: 8,

@@ -87,6 +87,10 @@ class DanmuSegmentCache extends ChangeNotifier {
   DanmuEpisodeSession? get currentSession => _activeSession;
   bool isWindowCached(int windowIndex) => _windowCache.containsKey(windowIndex);
 
+  /// Mod: all currently cached danmu (for intro/outro burst estimation).
+  List<DanmuItem> get allCachedItems =>
+      [for (final items in _windowCache.values) ...items];
+
   /// Cancels any armed seek debounce timer and in-flight window fetches without
   /// closing the bound episode session (e.g. when danmu is toggled off).
   void cancelPendingRequests() {

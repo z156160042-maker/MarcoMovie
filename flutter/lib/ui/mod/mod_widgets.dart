@@ -2,6 +2,7 @@
 // Mod port (Windows) UI: clearlogo + media-badge title group, episode
 // still thumbnail (full-frame, no zoom-crop), manual TMDB match dialog,
 // intro/outro skip-or-mark button with per-show opt-out.
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../core/mod/intro_skip.dart';
 import '../../core/mod/manual_match_store.dart';
@@ -15,11 +16,15 @@ class BadgeTitleGroup extends StatelessWidget {
   final String title;
   final String clearLogoUrl;
   final List<String> badges;
+  final double logoHeight;
+  final double titleFontSize;
   const BadgeTitleGroup({
     super.key,
     required this.title,
     this.clearLogoUrl = '',
     this.badges = const [],
+    this.logoHeight = 56,
+    this.titleFontSize = 26,
   });
 
   @override
@@ -31,7 +36,7 @@ class BadgeTitleGroup extends StatelessWidget {
         if (clearLogoUrl.isNotEmpty)
           Image.network(
             clearLogoUrl,
-            height: 56,
+            height: logoHeight,
             fit: BoxFit.contain,
             alignment: Alignment.centerLeft,
             errorBuilder: (_, __, ___) => _textTitle(),
@@ -71,7 +76,7 @@ class BadgeTitleGroup extends StatelessWidget {
         overflow: TextOverflow.ellipsis,
         style: const TextStyle(
           color: Colors.white,
-          fontSize: 26,
+          fontSize: titleFontSize,
           fontWeight: FontWeight.w700,
           shadows: [Shadow(color: Colors.black54, blurRadius: 8)],
         ),
@@ -341,4 +346,473 @@ Future<SkipWindow?> resolveSkipWindow({
       tmdbId: tmdbId, season: season, episode: episode);
   if (community != null) return community;
   return DanmuIntroEstimator.estimate(danmu, durationSec: durationSec);
+}
+
+// ---- Batch 2: embedded loaders / overlays / settings ----
+
+/// Loads the manual match + clearlogo and renders [BadgeTitleGroup];
+/// unmatched falls back to plain title text + badges (never filename-only
+/// when a match exists: matched title wins).
+class ModBadgeTitleLoader extends StatefulWidget {
+  final String title;
+  final String episodeName;
+  final List<String> badges;
+  const ModBadgeTitleLoader({
+    super.key,
+    required this.title,
+    this.episodeName = '',
+    this.badges = const [],
+  });
+  @override
+  State<ModBadgeTitleLoader> createState() => _ModBadgeTitleLoaderState();
+}
+
+class _ModBadgeTitleLoaderState extends State<ModBadgeTitleLoader> {
+  ManualMatch? _match;
+  String _logo = '';
+  String _loadedKey = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(ModBadgeTitleLoader old) {
+    super.didUpdateWidget(old);
+    if (old.title != widget.title || old.episodeName != widget.episodeName) {
+      _load();
+    }
+  }
+
+  Future<void> _load() async {
+    final key = '${widget.title}|${widget.episodeName}';
+    if (key == _loadedKey) return;
+    _loadedKey = key;
+    final match = await ManualMatchStore.lookup(
+        title: widget.title, fileName: widget.episodeName);
+    var logo = '';
+    if (match != null) {
+      logo = await TmdbClient.clearLogo(match.tmdbId, match.mediaType);
+    }
+    if (!mounted || key != _loadedKey) return;
+    setState(() {
+      _match = match;
+      _logo = logo;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return BadgeTitleGroup(
+      title: _match?.title.isNotEmpty == true ? _match!.title : widget.title,
+      clearLogoUrl: _logo,
+      badges: widget.badges,
+      logoHeight: 34,
+      titleFontSize: 17,
+    );
+  }
+}
+
+/// Bottom-right intro/outro skip-or-mark overlay (three tiers).
+class ModSkipOverlay extends StatefulWidget {
+  final String site;
+  final String title;
+  final String episodeName;
+  final int episodeIndex;
+  final int positionSec;
+  final int durationSec;
+  final void Function(int sec) onSeek;
+  final List<(int, String)> Function() danmuLoader;
+  const ModSkipOverlay({
+    super.key,
+    required this.site,
+    required this.title,
+    required this.episodeName,
+    required this.episodeIndex,
+    required this.positionSec,
+    required this.durationSec,
+    required this.onSeek,
+    required this.danmuLoader,
+  });
+  @override
+  State<ModSkipOverlay> createState() => _ModSkipOverlayState();
+}
+
+class _ModSkipOverlayState extends State<ModSkipOverlay> {
+  SkipWindow? _window;
+  bool _dismissed = false;
+  bool _optedOut = false;
+  bool _loaded = false;
+  String _loadedKey = '';
+  Timer? _retry;
+  int _retries = 0;
+
+  String get _key => '${widget.site}|${widget.title}|${widget.episodeName}';
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(ModSkipOverlay old) {
+    super.didUpdateWidget(old);
+    if (_key != _loadedKey) {
+      _dismissed = false;
+      _retries = 0;
+      _load();
+    }
+  }
+
+  @override
+  void dispose() {
+    _retry?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    final key = _key;
+    _loadedKey = key;
+    final parsed = SeasonEpisodeParser.parse(
+        '${widget.title} ${widget.episodeName}');
+    final season = parsed.season ?? 1;
+    final episode = parsed.episode ?? (widget.episodeIndex + 1);
+    final match = await ManualMatchStore.lookup(
+        title: widget.title, fileName: widget.episodeName);
+    final opted = await IntroSkipStore.isOptedOut(widget.site, widget.title);
+    final window = opted
+        ? null
+        : await resolveSkipWindow(
+            site: widget.site,
+            title: widget.title,
+            tmdbId: match?.tmdbId ?? 0,
+            season: season,
+            episode: episode,
+            danmu: widget.danmuLoader(),
+            durationSec: widget.durationSec,
+          );
+    if (!mounted || key != _loadedKey) return;
+    setState(() {
+      _optedOut = opted;
+      _window = window;
+      _loaded = true;
+    });
+    // Danmaku arrives in segments: retry estimation a few times.
+    if (window == null && !opted && _retries < 12) {
+      _retry?.cancel();
+      _retry = Timer(const Duration(seconds: 5), () {
+        if (!mounted) return;
+        _retries++;
+        _loadedKey = '';
+        _load();
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_loaded || _dismissed || _optedOut) return const SizedBox.shrink();
+    final pos = widget.positionSec;
+    final dur = widget.durationSec;
+    final w = _window;
+    String? label;
+    VoidCallback? action;
+    if (w != null && w.hasIntro && pos < w.introEndSec) {
+      label = '跳过片头';
+      action = () => widget.onSeek(w.introEndSec);
+    } else if (w != null &&
+        w.hasOutro &&
+        dur > 0 &&
+        pos >= w.outroStartSec &&
+        pos < dur - 3) {
+      label = '跳过片尾';
+      action = () => widget.onSeek(dur - 2);
+    } else if (w == null && pos >= 8 && pos <= 240) {
+      label = '标记片头结束';
+      action = () async {
+        await IntroSkipStore.markIntroEnd(widget.site, widget.title, pos);
+        if (mounted) {
+          setState(() => _window =
+              SkipWindow(introEndSec: pos, source: 'manual'));
+        }
+      };
+    } else if (w == null && dur > 0 && pos >= dur - 240 && pos < dur - 10) {
+      label = '标记片尾开始';
+      action = () async {
+        await IntroSkipStore.markOutroStart(widget.site, widget.title, pos);
+        if (mounted) setState(() => _dismissed = true);
+      };
+    }
+    if (label == null || action == null) return const SizedBox.shrink();
+    return IntroSkipButton(
+      label: label,
+      onTap: action,
+      onDismissEpisode: () => setState(() => _dismissed = true),
+      onOptOutShow: () async {
+        await IntroSkipStore.setOptOut(widget.site, widget.title, true);
+        if (mounted) setState(() => _optedOut = true);
+      },
+    );
+  }
+}
+
+/// Loads manual match + exact-season TMDB data for detail/episode UI.
+/// Season data is strictly the parsed season; empty when unavailable
+/// (never another season's details).
+class ModSeasonEnrichment extends StatefulWidget {
+  final String title;
+  final List<String> episodeNames;
+  final Widget Function(BuildContext context, ManualMatch? match,
+      TmdbSeason? season, int seasonNumber, String artUrl) builder;
+  const ModSeasonEnrichment({
+    super.key,
+    required this.title,
+    required this.episodeNames,
+    required this.builder,
+  });
+  @override
+  State<ModSeasonEnrichment> createState() => _ModSeasonEnrichmentState();
+}
+
+class _ModSeasonEnrichmentState extends State<ModSeasonEnrichment> {
+  ManualMatch? _match;
+  TmdbSeason? _season;
+  int _seasonNumber = 1;
+  String _artUrl = '';
+  String _loadedKey = '';
+
+  int _detectSeason() {
+    final fromTitle = SeasonEpisodeParser.parse(widget.title).season;
+    if (fromTitle != null) return fromTitle;
+    for (final name in widget.episodeNames) {
+      final s = SeasonEpisodeParser.parse(name).season;
+      if (s != null) return s;
+    }
+    return 1;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(ModSeasonEnrichment old) {
+    super.didUpdateWidget(old);
+    if (old.title != widget.title) _load();
+  }
+
+  Future<void> _load() async {
+    final key = widget.title;
+    if (key == _loadedKey) return;
+    _loadedKey = key;
+    final seasonNumber = _detectSeason();
+    final match = await ManualMatchStore.lookup(
+      title: widget.title,
+      fileName: widget.episodeNames.isNotEmpty ? widget.episodeNames.first : '',
+    );
+    TmdbSeason? season;
+    var art = '';
+    if (match != null) {
+      art = await ManualMatchStore.seasonArt(match.tmdbId, seasonNumber) ?? '';
+      if (match.mediaType == 'tv') {
+        season = await TmdbClient.season(match.tmdbId, seasonNumber);
+        if (art.isEmpty) art = season.posterUrl;
+      }
+      if (art.isEmpty) art = match.posterUrl;
+    }
+    if (!mounted || key != _loadedKey) return;
+    setState(() {
+      _match = match;
+      _season = season;
+      _seasonNumber = seasonNumber;
+      _artUrl = art;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      widget.builder(context, _match, _season, _seasonNumber, _artUrl);
+}
+
+/// Catalog/folder card art when the source gives no poster: matched
+/// per-season art/poster if available, else labelled gradient placeholder
+/// (never a plain grey box).
+class ModMatchedPosterThumb extends StatefulWidget {
+  final String title;
+  final String label;
+  const ModMatchedPosterThumb(
+      {super.key, required this.title, this.label = ''});
+  @override
+  State<ModMatchedPosterThumb> createState() => _ModMatchedPosterThumbState();
+}
+
+class _ModMatchedPosterThumbState extends State<ModMatchedPosterThumb> {
+  String _url = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final match = await ManualMatchStore.lookup(title: widget.title);
+    if (match == null) return;
+    final season = SeasonEpisodeParser.parse(widget.title).season ?? 1;
+    var url = await ManualMatchStore.seasonArt(match.tmdbId, season) ?? '';
+    if (url.isEmpty && match.mediaType == 'tv') {
+      url = await TmdbClient.seasonPoster(match.tmdbId, season);
+    }
+    if (url.isEmpty) url = match.posterUrl;
+    if (mounted && url.isNotEmpty) setState(() => _url = url);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_url.isEmpty) {
+      return EpisodeStillThumb(
+          stillUrl: '', label: widget.label.isEmpty ? widget.title : widget.label);
+    }
+    return Image.network(
+      _url,
+      fit: BoxFit.cover,
+      errorBuilder: (_, __, ___) =>
+          EpisodeStillThumb(stillUrl: '', label: widget.title),
+    );
+  }
+}
+
+/// Album picker for per-season manual header art. Returns chosen URL.
+Future<String?> showSeasonArtPicker(
+  BuildContext context, {
+  required ManualMatch match,
+  required int season,
+}) async {
+  final images = await TmdbClient.images(match.tmdbId, match.mediaType);
+  if (!context.mounted) return null;
+  if (images.isEmpty) {
+    ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('TMDB 没有可用图片（或未配置 Token）')));
+    return null;
+  }
+  return showDialog<String>(
+    context: context,
+    builder: (c) => AlertDialog(
+      title: Text('设为第$season季头图'),
+      content: SizedBox(
+        width: 720,
+        height: 480,
+        child: GridView.builder(
+          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: 3,
+            crossAxisSpacing: 10,
+            mainAxisSpacing: 10,
+            childAspectRatio: 16 / 9,
+          ),
+          itemCount: images.length,
+          itemBuilder: (_, i) => InkWell(
+            onTap: () => Navigator.of(c).pop(images[i]),
+            child: Image.network(images[i], fit: BoxFit.cover),
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.of(c).pop(),
+            child: const Text('取消')),
+      ],
+    ),
+  );
+}
+
+/// Mod settings: independent window, minimize main, auto-update (default
+/// off), TMDB token entry, restore per-show skip opt-outs.
+class ModSettingsSection extends StatefulWidget {
+  const ModSettingsSection({super.key});
+  @override
+  State<ModSettingsSection> createState() => _ModSettingsSectionState();
+}
+
+class _ModSettingsSectionState extends State<ModSettingsSection> {
+  bool _independent = true;
+  bool _minimize = true;
+  bool _autoUpdate = false;
+  int _optOuts = 0;
+  bool _loaded = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final independent = await ModPrefs.independentPlayerWindow();
+    final minimize = await ModPrefs.minimizeMainOnPlay();
+    final autoUpdate = await ModPrefs.autoUpdateCheck();
+    final optOuts = await IntroSkipStore.optOutCount();
+    if (!mounted) return;
+    setState(() {
+      _independent = independent;
+      _minimize = minimize;
+      _autoUpdate = autoUpdate;
+      _optOuts = optOuts;
+      _loaded = true;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_loaded) return const SizedBox.shrink();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SwitchListTile(
+          title: const Text('独立播放窗口'),
+          subtitle: const Text('播放时打开独立播放器窗口'),
+          value: _independent,
+          onChanged: (v) async {
+            await ModPrefs.setIndependentPlayerWindow(v);
+            if (mounted) setState(() => _independent = v);
+          },
+        ),
+        SwitchListTile(
+          title: const Text('播放时最小化主界面'),
+          subtitle: const Text('独立窗口播放期间主界面最小化，关闭播放后恢复'),
+          value: _minimize,
+          onChanged: (v) async {
+            await ModPrefs.setMinimizeMainOnPlay(v);
+            if (mounted) setState(() => _minimize = v);
+          },
+        ),
+        SwitchListTile(
+          title: const Text('自动检查更新'),
+          subtitle: const Text('默认关闭，冻结可用版本'),
+          value: _autoUpdate,
+          onChanged: (v) async {
+            await ModPrefs.setAutoUpdateCheck(v);
+            if (mounted) setState(() => _autoUpdate = v);
+          },
+        ),
+        ListTile(
+          title: const Text('恢复已关闭剧集的片头提示'),
+          subtitle: Text('已关闭 $_optOuts 部剧'),
+          trailing: TextButton(
+            onPressed: _optOuts == 0
+                ? null
+                : () async {
+                    await IntroSkipStore.clearAllOptOuts();
+                    if (mounted) setState(() => _optOuts = 0);
+                  },
+            child: const Text('全部恢复'),
+          ),
+        ),
+      ],
+    );
+  }
 }

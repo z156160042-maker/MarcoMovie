@@ -260,6 +260,44 @@ extension _WindowsDetail on _DetailScreenState {
           },
         ),
         _windowsHeroPillAction(
+          label: '本季头图',
+          icon: CupertinoIcons.photo,
+          onPressed: () async {
+            // Mod: per-season manual header art, independent per season.
+            final match = await ManualMatchStore.lookup(title: _video.title);
+            if (!context.mounted) return;
+            if (match == null) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('先手动匹配 TMDB，再设本季头图')),
+              );
+              return;
+            }
+            var season =
+                SeasonEpisodeParser.parse(_video.title).season;
+            if (season == null && _video.lines.isNotEmpty) {
+              for (final ep in _video.lines.first.episodes) {
+                season = SeasonEpisodeParser.parse(ep.name).season;
+                if (season != null) break;
+              }
+            }
+            final chosen = await showSeasonArtPicker(
+              context,
+              match: match,
+              season: season ?? 1,
+            );
+            if (chosen != null) {
+              await ManualMatchStore.setSeasonArt(
+                  match.tmdbId, season ?? 1, chosen);
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('已设为本季头图')),
+                );
+                _updateWindowsState(() {});
+              }
+            }
+          },
+        ),
+        _windowsHeroPillAction(
           label: '网盘账号',
           icon: CupertinoIcons.cloud,
           onPressed: () => showNetdiskAccountSheet(
@@ -449,9 +487,17 @@ extension _WindowsDetail on _DetailScreenState {
           //   (paired with an uncropped framed 2:3 key-art card on the right).
           Positioned.fill(
             key: _transitionPosterKey,
-            child: LandscapePosterImage(
+            child: ModSeasonEnrichment(
+              title: _video.title,
+              episodeNames: [
+                if (_video.lines.isNotEmpty)
+                  for (final ep in _video.lines.first.episodes.take(3))
+                    ep.name,
+              ],
+              builder: (context, match, season, seasonNumber, artUrl) =>
+                  LandscapePosterImage(
               key: const ValueKey('windows-detail-poster'),
-              url: _effectivePosterUrl,
+              url: artUrl.isNotEmpty ? artUrl : _effectivePosterUrl,
               title: _effectiveLookupTitle,
               year: _effectiveLookupYear,
               preferredBackdropUrl: _effectiveBackdropUrl,
@@ -487,6 +533,7 @@ extension _WindowsDetail on _DetailScreenState {
                   ),
                 ),
               ),
+                  ),
             ),
           ),
           // Feather-light top gradient solely for floating back/source pills
@@ -1264,8 +1311,12 @@ extension _WindowsDetail on _DetailScreenState {
             ],
           ),
         ),
-      LayoutBuilder(builder: (context, box) {
-        final columns = (box.maxWidth / 136).floor().clamp(2, 10);
+      ModSeasonEnrichment(
+        title: _video.title,
+        episodeNames: [for (final e in line.episodes.take(3)) e.name],
+        builder: (context, modMatch, modSeason, modSeasonNumber, modArt) =>
+            LayoutBuilder(builder: (context, box) {
+        final columns = (box.maxWidth / 210).floor().clamp(2, 8);
         return Wrap(spacing: 10, runSpacing: 10, children: [
           for (final index in visible)
             Builder(builder: (_) {
@@ -1284,6 +1335,13 @@ extension _WindowsDetail on _DetailScreenState {
                       !ep.name.contains('第 ${info.resolvedEpisodeNumber} 集'));
               final isBookmarked =
                   bookmark?.line == line.name && bookmark?.index == index;
+              // Mod: exact-season TMDB episode (never another season).
+              final modEpNum = SeasonEpisodeParser.parse(ep.name).episode ??
+                  info.resolvedEpisodeNumber ??
+                  (index + 1);
+              final modEp = modSeason?.episodes
+                  .where((e) => e.episodeNumber == modEpNum)
+                  .firstOrNull;
               return SizedBox(
                 width: (box.maxWidth - (columns - 1) * 10) / columns,
                 child: Tooltip(
@@ -1319,7 +1377,49 @@ extension _WindowsDetail on _DetailScreenState {
                                 : _cinemaBorder,
                           ),
                         ),
-                        child: showDualLine
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(8),
+                              child: AspectRatio(
+                                aspectRatio: 16 / 9,
+                                child: EpisodeStillThumb(
+                                  stillUrl: modEp?.stillUrl ?? '',
+                                  label: 'E$modEpNum',
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            if (modEp != null && modEp.hasText) ...[
+                              Text(
+                                '$modEpNum. ${modEp.name}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              if (modEp.overview.isNotEmpty)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 3),
+                                  child: Text(
+                                    modEp.overview,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: Color(0x99FFFFFF),
+                                      fontSize: 11,
+                                      height: 1.35,
+                                    ),
+                                  ),
+                                ),
+                              const SizedBox(height: 6),
+                            ],
+                            showDualLine
                             ? Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 mainAxisSize: MainAxisSize.min,
@@ -1398,6 +1498,8 @@ extension _WindowsDetail on _DetailScreenState {
                                   ],
                                 ],
                               ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -1405,7 +1507,8 @@ extension _WindowsDetail on _DetailScreenState {
               );
             }),
         ]);
-      }),
+            }),
+      ),
       if (pageCount > 1)
         Padding(
           padding: const EdgeInsets.only(top: 16),

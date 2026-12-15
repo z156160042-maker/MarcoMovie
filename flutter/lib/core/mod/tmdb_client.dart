@@ -201,6 +201,24 @@ class TmdbClient {
     return _logo(chosen?['file_path']?.toString());
   }
 
+  /// Album images (backdrops + posters) for manual per-season header art.
+  static Future<List<String>> images(int id, String mediaType) async {
+    final json = await _get(
+        '/$mediaType/$id/images?include_image_language=zh,en,null');
+    final out = <String>[];
+    for (final key in ['backdrops', 'posters']) {
+      final list = json?[key];
+      if (list is! List) continue;
+      for (final e in list) {
+        if (e is Map) {
+          final url = _backdrop(e['file_path']?.toString());
+          if (url.isNotEmpty && !out.contains(url)) out.add(url);
+        }
+      }
+    }
+    return out;
+  }
+
   /// Per-season poster ('' when TMDB has none; caller falls back to show poster).
   static Future<String> seasonPoster(int tvId, int season) async =>
       (await TmdbClient.season(tvId, season)).posterUrl;
