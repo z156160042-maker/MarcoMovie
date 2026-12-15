@@ -259,7 +259,10 @@ extension _WindowsDetail on _DetailScreenState {
               context,
               rawTitle: _video.title,
             );
-            if (match != null) {
+            if (match != null && match.tmdbId < 0) {
+              await ManualMatchStore.clear(title: _video.title);
+              if (mounted) _updateWindowsState(() {});
+            } else if (match != null) {
               await ManualMatchStore.save(match, title: _video.title);
               if (mounted) {
                 ScaffoldMessenger.of(context).showSnackBar(
@@ -1974,48 +1977,6 @@ extension _WindowsDetail on _DetailScreenState {
                     )
                   : const SizedBox.shrink(),
             ),
-            // 来源胶囊：站点名 · 画质，点击换源。
-            Tooltip(
-              message: _aggregatedSources.length > 1
-                  ? '${_activeSite.name}（已聚合 ${_aggregatedSources.length} 个来源，点击换源）'
-                  : '${_activeSite.name}（点击换源）',
-              child: InkWell(
-                onTap: _showSourcePickerSheet,
-                borderRadius: BorderRadius.circular(999),
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
-                  decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: 0.38),
-                    borderRadius: BorderRadius.circular(999),
-                    border: Border.all(color: Colors.white24),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 260),
-                        child: Text(
-                          quality.isEmpty
-                              ? _activeSite.name
-                              : '${_activeSite.name} · $quality',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 14.5,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 4),
-                      const Icon(CupertinoIcons.chevron_down,
-                          color: Colors.white70, size: 14),
-                    ],
-                  ),
-                ),
-              ),
-            ),
             Text(
               metaParts.join(' · '),
               style: const TextStyle(
@@ -2046,9 +2007,9 @@ extension _WindowsDetail on _DetailScreenState {
                       : (_loading ? null : _searchOtherSources)),
               borderRadius: BorderRadius.circular(999),
               child: Container(
-                constraints: const BoxConstraints(minWidth: 250),
+                constraints: const BoxConstraints(minHeight: 54), // mod: same height as icon group
                 padding:
-                    const EdgeInsets.symmetric(horizontal: 30, vertical: 14),
+                    const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
                 decoration: BoxDecoration(
                   color: Colors.white.withValues(alpha: 0.94),
                   borderRadius: BorderRadius.circular(999),
@@ -2069,7 +2030,7 @@ extension _WindowsDetail on _DetailScreenState {
                               : (_loading ? '加载片源中…' : '搜索其他片源'),
                           style: const TextStyle(
                             color: Color(0xFF0E131D),
-                            fontSize: 18,
+                            fontSize: 16,
                             fontWeight: FontWeight.w700,
                           ),
                         ),
@@ -2196,7 +2157,11 @@ extension _WindowsDetail on _DetailScreenState {
 
     return Container(
       constraints: BoxConstraints(
-        minHeight: (box.maxHeight * 0.72).clamp(430.0, 760.0).toDouble(),
+        // mod: backdrop shown complete at natural aspect; the action
+        // group sits at the hero bottom, right above the synopsis.
+        minHeight: (box.maxWidth * 9 / 16)
+            .clamp(430.0, box.maxHeight * 0.82)
+            .toDouble(),
       ),
       child: Stack(
         children: [
@@ -2216,7 +2181,7 @@ extension _WindowsDetail on _DetailScreenState {
                 preferredDoubanIsTv: _effectiveDoubanIsTv,
                 wantMotionComic: _effectiveWantMotionComic,
                 allowExternalLookup: !_activeSite.isEffectivelyPrivate,
-                fit: BoxFit.cover,
+                fit: BoxFit.contain, // mod: complete backdrop, no crop
                 alignment: Alignment.topCenter,
                 blurPortraitFallback: true,
                 onBytesLoaded: (bytes) {
@@ -2305,7 +2270,10 @@ extension _WindowsDetail on _DetailScreenState {
       context,
       rawTitle: _video.title,
     );
-    if (match != null) {
+    if (match != null && match.tmdbId < 0) {
+      await ManualMatchStore.clear(title: _video.title);
+      if (mounted) _updateWindowsState(() {});
+    } else if (match != null) {
       await ManualMatchStore.save(match, title: _video.title);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(

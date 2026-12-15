@@ -80,6 +80,17 @@ class ManualMatchStore {
     return null;
   }
 
+  /// mod: 默认背景 — forget the manual match so the detail page falls
+  /// back to the default theme background.
+  static Future<void> clear({String title = '', String folderName = ''}) async {
+    final map = await _load(_kMatches);
+    for (final c in [title, folderName]) {
+      if (c.trim().isEmpty) continue;
+      map.remove(SeasonEpisodeParser.normalizedShowKey(c));
+    }
+    await _save(_kMatches, map);
+  }
+
   /// Save once, effective for the whole folder / all seasons.
   /// Also stored under the TMDB title so folder names with season
   /// suffixes resolve, and propagated to sibling keys when provided.

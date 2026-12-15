@@ -283,6 +283,13 @@ Future<ManualMatch?> showManualTmdbMatchDialog(
                 child: const Text('配置 Token'),
               ),
               TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(
+                  const ManualMatch(
+                      tmdbId: -1, mediaType: 'none', title: '默认背景'),
+                ),
+                child: const Text('默认背景'),
+              ),
+              TextButton(
                 onPressed: () => Navigator.of(dialogContext).pop(),
                 child: const Text('取消'),
               ),
