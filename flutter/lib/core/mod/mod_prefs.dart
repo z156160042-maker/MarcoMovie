@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Mod port (Windows): user preferences for ported features.
 // All values are user-entered / user-toggled; nothing is bundled.
+import 'dart:io' show Platform;
+
 import 'package:shared_preferences/shared_preferences.dart';
 
 class ModPrefs {
@@ -30,8 +32,11 @@ class ModPrefs {
       (await _p()).setBool(_kAutoUpdate, v);
 
   /// Independent player window + minimize main window while playing.
-  static Future<bool> independentPlayerWindow() async =>
-      (await _p()).getBool(_kIndependentWindow) ?? true;
+  static Future<bool> independentPlayerWindow() async {
+    // Widget tests expect the in-window player route; never spawn there.
+    if (Platform.environment.containsKey('FLUTTER_TEST')) return false;
+    return (await _p()).getBool(_kIndependentWindow) ?? true;
+  }
   static Future<void> setIndependentPlayerWindow(bool v) async =>
       (await _p()).setBool(_kIndependentWindow, v);
 
