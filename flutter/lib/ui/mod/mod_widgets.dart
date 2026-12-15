@@ -58,7 +58,7 @@ class BadgeTitleGroup extends StatelessWidget {
                     border: Border.all(color: Colors.white24),
                   ),
                   child: Text(b,
-                      style: const TextStyle(
+                      style: TextStyle(
                           color: Colors.white,
                           fontSize: 12,
                           fontWeight: FontWeight.w600)),
@@ -74,7 +74,7 @@ class BadgeTitleGroup extends StatelessWidget {
         title,
         maxLines: 2,
         overflow: TextOverflow.ellipsis,
-        style: const TextStyle(
+        style: TextStyle(
           color: Colors.white,
           fontSize: titleFontSize,
           fontWeight: FontWeight.w700,
@@ -116,7 +116,7 @@ class EpisodeStillThumb extends StatelessWidget {
                   Padding(
                     padding: const EdgeInsets.only(top: 6),
                     child: Text(label,
-                        style: const TextStyle(
+                        style: TextStyle(
                             color: Colors.white,
                             fontSize: 13,
                             fontWeight: FontWeight.w600)),
