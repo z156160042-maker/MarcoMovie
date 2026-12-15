@@ -2169,7 +2169,9 @@ class _PlayerScreenState extends State<PlayerScreen>
           : Duration.zero,
       timeoutOverride: _isLiveStream
           ? Duration(seconds: !_liveDirectFallbackTried ? 7 : 8)
-          : null,
+          : (_currentEpisode.cloudProvider != null
+              ? const Duration(seconds: 50) // mod: Baidu non-SVIP slow start
+              : null),
     );
   }
 
@@ -4672,6 +4674,20 @@ class _PlayerScreenState extends State<PlayerScreen>
     unawaited(_openCurrentEpisode(resumeMs: keepPos, quality: nextVariant));
   }
 
+  // mod: surface the real upstream cause instead of a generic failure.
+  String _classifiedPlaybackError(Object error) {
+    final status = _cloudMedia.current?.lastUpstreamStatus ?? 0;
+    if (status == 401 || status == 403) {
+      return '网盘拒绝了请求（$status），可能是登录失效或直链过期，请点网盘扫码配置重新登录后重试';
+    }
+    if (status == 429) return '网盘限流（429，非 SVIP 并行分片被拒），稍等片刻重试或切换流畅转码';
+    if (status >= 500) return '网盘服务器错误（$status），稍后重试或切换画质';
+    if (error is TimeoutException) {
+      return '媒体加载超时（网盘非 SVIP 限速时原画起播慢），请重试或选择流畅转码';
+    }
+    return '播放失败，请重试或切换线路';
+  }
+
   void _failPlayback([Object? error]) {
     if (!mounted) return;
     _startup.cancel();
@@ -4785,9 +4801,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                 _buffering = false;
                 _playing = false;
                 _controlsVisible = true;
-                _playbackError = error is TimeoutException
-                    ? '媒体加载超时，请重试或选择其他画质'
-                    : '播放失败，请重试或切换线路';
+                _playbackError = _classifiedPlaybackError(error);
                 _playbackErrorCause = error;
               });
               _enginePause();
@@ -14139,6 +14153,18 @@ class _PlayerScreenState extends State<PlayerScreen>
       title: isIntro ? '本片跳过片头节点' : '本片跳过片尾节点',
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheetState) {
+          // Adaptive ink: the glass sheet is white in light theme, so
+          // hardcoded white text was invisible there. Use palette
+          // labels (near-black on light, near-white on dark).
+          final palette = ApplePalette.of(ctx);
+          final ink = palette.labelPrimary;
+          final inkSoft = palette.labelSecondary;
+          final chipBg = palette.isDark
+              ? const Color(0x24FFFFFF)
+              : const Color(0x140F172A);
+          final trackOff = palette.isDark
+              ? const Color(0x38FFFFFF)
+              : const Color(0x260F172A);
           final formatted = _formatDuration(Duration(seconds: tempSec));
           final liveDur = _duration.inMilliseconds > 0
               ? _duration
@@ -14181,7 +14207,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                               ? '已优先默认设为当前时间 $formatted · 仅对《${_activeVideo.title}》独立生效'
                               : '独立记录 · 仅对《${_activeVideo.title}》生效，不影响其他影片',
                           style: const TextStyle(
-                            color: Color(0xFFE5F1FF),
+                            color: ink,
                             fontSize: 12,
                             fontWeight: FontWeight.w600,
                             height: 1.35,
@@ -14196,7 +14222,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                             vertical: 4,
                           ),
                           minSize: 24,
-                          color: const Color(0x33FFFFFF),
+                          color: chipBg,
                           borderRadius: BorderRadius.circular(999),
                           onPressed: () {
                             applySec(previousSec, setSheetState);
@@ -14208,8 +14234,8 @@ class _PlayerScreenState extends State<PlayerScreen>
                           },
                           child: Text(
                             previousSec == 0 ? '恢复关闭' : '恢复${previousSec}s',
-                            style: const TextStyle(
-                              color: Colors.white,
+                            style: TextStyle(
+                              color: ink,
                               fontSize: 11,
                               fontWeight: FontWeight.w600,
                             ),
@@ -14231,8 +14257,8 @@ class _PlayerScreenState extends State<PlayerScreen>
                         children: [
                           Text(
                             isIntro ? '微调本片片头节点' : '微调本片片尾节点',
-                            style: const TextStyle(
-                              color: AppleColors.labelSecondary,
+                            style: TextStyle(
+                              color: inkSoft,
                               fontSize: 13,
                               fontWeight: FontWeight.w600,
                             ),
@@ -14255,7 +14281,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                         data: SliderTheme.of(ctx).copyWith(
                           trackHeight: 5,
                           activeTrackColor: AppleColors.systemBlue,
-                          inactiveTrackColor: const Color(0x38FFFFFF),
+                          inactiveTrackColor: trackOff,
                           thumbColor: Colors.white,
                         ),
                         child: Slider(
@@ -14287,7 +14313,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                                     vertical: 7,
                                   ),
                                   minSize: 32,
-                                  color: const Color(0x28FFFFFF),
+                                  color: chipBg,
                                   borderRadius: BorderRadius.circular(10),
                                   onPressed: () =>
                                       applySec(tempSec + step, setSheetState),
@@ -14356,7 +14382,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                         decoration: BoxDecoration(
                           color: selected
                               ? AppleColors.systemBlue
-                              : const Color(0x24FFFFFF),
+                              : chipBg,
                           borderRadius: BorderRadius.circular(999),
                         ),
                         child: Text(
@@ -14364,7 +14390,7 @@ class _PlayerScreenState extends State<PlayerScreen>
                               ? '清除本片'
                               : '${_formatDuration(Duration(seconds: sec))} (${sec}s)',
                           style: TextStyle(
-                            color: Colors.white,
+                            color: selected ? Colors.white : ink,
                             fontSize: 12,
                             fontWeight: selected
                                 ? FontWeight.w700

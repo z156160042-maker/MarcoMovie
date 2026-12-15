@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show Rect;
 import 'package:flutter/foundation.dart';
 import 'package:window_manager/window_manager.dart';
 import 'windows_title_bar.dart';
@@ -27,6 +28,8 @@ class DesktopPlayerWindow extends ChangeNotifier with WindowListener {
   bool _fullscreen = false;
   bool _changing = false;
   bool _closing = false;
+  Rect? _preFullscreenBounds;
+  bool _wasMaximizedBeforeFullscreen = false;
 
   bool get fullscreen => _fullscreen;
 
@@ -117,11 +120,29 @@ class DesktopPlayerWindow extends ChangeNotifier with WindowListener {
     try {
       wasFullscreen = await windowManager.isFullScreen();
       if (wasFullscreen != full) {
-        if (full) await _titleBar(true);
+        if (full) {
+          // Remember the normal window geometry so leaving fullscreen
+          // returns to exactly that size/position (not maximized).
+          try {
+            _wasMaximizedBeforeFullscreen =
+                await windowManager.isMaximized();
+            if (!_wasMaximizedBeforeFullscreen) {
+              _preFullscreenBounds = await windowManager.getBounds();
+            }
+          } catch (_) {}
+          await _titleBar(true);
+        }
         final completed = Completer<void>();
         _transition = completed;
         _transitionTarget = full;
         await windowManager.setFullScreen(full);
+        // window_manager on Windows occasionally drops the first call
+        // when the frame is immersive; verify and retry once so the
+        // fullscreen button always reaches true fullscreen.
+        if ((await windowManager.isFullScreen()) != full) {
+          await Future<void>.delayed(const Duration(milliseconds: 120));
+          await windowManager.setFullScreen(full);
+        }
         // AppKit returns from toggleFullScreen before its animation completes.
         // Do not restore the titlebar or issue another toggle during animation.
         if (_macOS) {
@@ -145,6 +166,17 @@ class DesktopPlayerWindow extends ChangeNotifier with WindowListener {
       }
       if (wasFullscreen && !actual) {
         await _repairWindowsMaximizedExit();
+        // Restore the pre-fullscreen normal window bounds.
+        final bounds = _preFullscreenBounds;
+        if (bounds != null && !_wasMaximizedBeforeFullscreen) {
+          try {
+            if (await windowManager.isMaximized()) {
+              await windowManager.unmaximize();
+            }
+            await windowManager.setBounds(bounds);
+          } catch (_) {}
+        }
+        _preFullscreenBounds = null;
       }
       await _titleBar(actual);
       _update(actual);

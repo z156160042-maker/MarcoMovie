@@ -7,6 +7,7 @@
 // which searches only the user's own sources.
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import '../../core/curated_discovery.dart';
@@ -116,9 +117,36 @@ class _HoverLiftState extends State<_HoverLift> {
   }
 }
 
+bool _isFolderVideo(CmsVideo v) =>
+    v.tag == 'folder' || v.tag == 'media-folder' || v.id.startsWith('mmfolder://');
+
 Widget _poster(BuildContext context, CmsVideo v,
         {BoxFit fit = BoxFit.cover}) =>
-    PosterImage(
+    _isFolderVideo(v)
+        ? ColoredBox(
+            color: winDark(context)
+                ? Colors.white.withValues(alpha: .08)
+                : const Color(0xFFE8EEF7),
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(CupertinoIcons.folder_fill,
+                        color: winAccent(context), size: 44),
+                    const SizedBox(height: 10),
+                    Text(v.title.isEmpty ? '文件夹' : v.title,
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                            color: winInk(context),
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600)),
+                  ]),
+            ),
+          )
+        : PosterImage(
       url: v.poster,
       title: v.title,
       year: v.year,
@@ -309,7 +337,7 @@ class _ModHomeCarouselState extends State<ModHomeCarousel> {
     return LayoutBuilder(builder: (context, box) {
       final immersive = widget.immersive;
       final height = immersive
-          ? (MediaQuery.sizeOf(context).height * 0.62).clamp(420.0, 780.0)
+          ? (MediaQuery.sizeOf(context).height * 0.75).clamp(520.0, 980.0)
           : (box.maxWidth * 0.42).clamp(360.0, 540.0);
       return MouseRegion(
         onEnter: (_) => _hover = true,
@@ -598,15 +626,27 @@ class _ModHomeCarouselState extends State<ModHomeCarousel> {
               : widget.onOpenSourceVideo(v),
           child: Stack(fit: StackFit.expand, children: [
             const ColoredBox(color: Color(0xFF10141C)),
-            if (url.isNotEmpty)
+            if (url.isNotEmpty) ...[
+              // Blurred cover fill behind, then the TMDB backdrop shown
+              // complete (contain) so nothing key is cropped away.
+              ImageFiltered(
+                imageFilter: ui.ImageFilter.blur(sigmaX: 28, sigmaY: 28),
+                child: PosterImage(
+                  url: url,
+                  title: v.title,
+                  fit: BoxFit.cover,
+                  alignment: Alignment.center,
+                  placeholder: const ColoredBox(color: Color(0xFF10141C)),
+                ),
+              ),
               PosterImage(
                 url: url,
                 title: v.title,
-                fit: BoxFit.cover,
-                alignment:
-                    url == v.poster ? Alignment.topCenter : Alignment.center,
-                placeholder: const ColoredBox(color: Color(0xFF10141C)),
+                fit: BoxFit.contain,
+                alignment: Alignment.topCenter,
+                placeholder: const SizedBox.shrink(),
               ),
+            ],
             // Top scrim so the floating glass top bar stays legible.
             const DecoratedBox(
               decoration: BoxDecoration(

@@ -597,45 +597,6 @@ extension _WindowsShell on _AdaptiveShellState {
   /// search/settings circles on the right, next to the window caption
   /// buttons (which the frame overlays at the top-right corner).
   Widget _windowsImmersiveTopBar(double pad) {
-    void openLibrary(int segment) => _updateWindowsState(() {
-          _windowsPage = 'library';
-          _librarySegment = segment;
-        });
-    Widget navItem(IconData icon, String label, VoidCallback onTap,
-        {bool selected = false}) {
-      final color = selected ? winAccent(context) : winMuted(context);
-      return InkWell(
-        borderRadius: BorderRadius.circular(999),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            Icon(icon, size: 16, color: color),
-            const SizedBox(width: 6),
-            Text(label,
-                style: TextStyle(
-                    color: selected ? winAccent(context) : winInk(context),
-                    fontSize: 14,
-                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500)),
-          ]),
-        ),
-      );
-    }
-
-    Widget navIcon(IconData icon, String tooltip, VoidCallback onTap) {
-      return Tooltip(
-        message: tooltip,
-        child: InkWell(
-          customBorder: const CircleBorder(),
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.all(9),
-            child: Icon(icon, size: 17, color: winMuted(context)),
-          ),
-        ),
-      );
-    }
-
     final leftCapsules = ValueListenableBuilder<bool>(
               valueListenable: ModPrefs.depotSiteButtons,
               builder: (_, show, __) => !show
@@ -675,32 +636,27 @@ extension _WindowsShell on _AdaptiveShellState {
                       ),
                     ]),
     );
-    final navCapsule = _modGlass(
-              child: Padding(
-                padding: const EdgeInsets.all(3),
-                child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  navItem(CupertinoIcons.house, '首页',
-                      () => _windowsNavigate('home'),
-                      selected: true),
-                  navItem(CupertinoIcons.heart, '收藏', () => openLibrary(0)),
-                  navItem(CupertinoIcons.clock, '最近', () => openLibrary(1)),
-                  navItem(CupertinoIcons.tv, '追更', () => openLibrary(3)),
-                  Container(
-                    width: 1,
-                    height: 20,
-                    margin: const EdgeInsets.symmetric(horizontal: 4),
-                    color: winSurfaceBorder(context),
-                  ),
-                  navIcon(CupertinoIcons.sparkles, '发现',
-                      () => _windowsNavigate('discover')),
-                  navIcon(
-                      CupertinoIcons.antenna_radiowaves_left_right,
-                      '直播',
-                      () => _windowsNavigate('live')),
-                  navIcon(CupertinoIcons.person, '我的',
-                      () => _windowsNavigate('library')),
-                ]),
-              ),
+    // Mod: centre nav back to the classic status-bar pill
+    // （首页/发现/直播/我的， selected = dark capsule), same as the
+    // non-immersive shell. 收藏/最近/追更 live under 我的.
+    final navCapsule = WinPanel(
+      key: const ValueKey('windows-top-nav-pill'),
+      radius: 999,
+      padding: const EdgeInsets.all(4),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final item in [
+            ('home', '首页'),
+            ('discover', '发现'),
+            ('live', '直播'),
+            ('library', '我的')
+          ])
+            WinButton(item.$2,
+                selected: _windowsPage == item.$1,
+                onPressed: () => _windowsNavigate(item.$1)),
+        ],
+      ),
     );
     final searchCircle = _modGlassCircle(
               icon: CupertinoIcons.search,
@@ -717,15 +673,15 @@ extension _WindowsShell on _AdaptiveShellState {
       child: Stack(children: [
         // Glass pill behind the frame's caption buttons （最小化/还原/关闭）.
         Positioned(
-          top: 7,
-          right: 8,
-          width: 146,
-          height: 42,
+          top: 8,
+          right: 6,
+          width: 142,
+          height: 40,
           child: _modGlass(child: const SizedBox.expand()),
         ),
         Padding(
           // Right inset reserves the caption-button zone.
-          padding: EdgeInsets.fromLTRB(pad, 8, 166, 0),
+          padding: EdgeInsets.fromLTRB(pad, 8, 160, 0),
           child: LayoutBuilder(builder: (context, box) {
             if (box.maxWidth < 980) {
               // Narrow window: keep every entry reachable by scrolling

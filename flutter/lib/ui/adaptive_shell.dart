@@ -4477,7 +4477,7 @@ class _AdaptiveShellState extends State<AdaptiveShell>
       _showAppleNotice(site.name, site.unsupportedReason);
       return;
     }
-    if (video.tag == 'media-folder' || video.id.startsWith('mmfolder://')) {
+    if (video.tag == 'media-folder' || video.tag == 'folder' || video.id.startsWith('mmfolder://')) { // mod: spider folder convention, nested folders stay in list
       unawaited(
         _trackSecondaryRoute<void>(
           () => Navigator.of(context).push<void>(

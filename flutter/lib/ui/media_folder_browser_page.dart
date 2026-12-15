@@ -203,7 +203,7 @@ class _MediaFolderBrowserPageState extends State<MediaFolderBrowserPage> {
   }
 
   void _openItem(CmsVideo item) {
-    if (item.tag == PersonalCloudLibrary.folderTag ||
+    if (item.tag == PersonalCloudLibrary.folderTag || item.tag == 'folder' ||
         item.id.startsWith('mmfolder://')) {
       Navigator.of(context).push<void>(
         buildApplePageRoute<void>(
@@ -358,7 +358,7 @@ class _MediaFolderBrowserPageState extends State<MediaFolderBrowserPage> {
           );
         }
         final item = _items[index];
-        final isFolder = item.tag == PersonalCloudLibrary.folderTag ||
+        final isFolder = item.tag == PersonalCloudLibrary.folderTag || item.tag == 'folder' ||
             item.id.startsWith('mmfolder://');
         return GestureDetector(
           behavior: HitTestBehavior.opaque,

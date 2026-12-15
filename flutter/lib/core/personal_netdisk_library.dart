@@ -1120,6 +1120,8 @@ class PersonalCloudDriveClient {
           lease ??= await CloudMediaLease.open(
             target: target,
             provider: CloudMediaProvider.baidu,
+            chunkWorkers: 6,
+            chunkSize: 512 * 1024, // mod: phone-verified Baidu params
             headers: {
               'Cookie': cookieHeader,
               'User-Agent': _baiduMediaUa,

@@ -35,7 +35,9 @@ class CloudMediaLease {
   }
 
   static const int _maxConcurrentRequests = 24;
-  static const int _flushThresholdBytes = 4 * 1024 * 1024;
+  static const int _flushThresholdBytes = 256 * 1024; // mod: stream early (Baidu non-SVIP)
+  int lastUpstreamStatus = 0; // mod: real error classification
+  String lastErrorKind = '';
   static const int defaultChunkWorkers = 6;
   static const int defaultChunkSize = 1024 * 1024;
   static const int maxBufferedBytes = 24 * 1024 * 1024;
@@ -279,8 +281,18 @@ class CloudMediaLease {
         request.response.statusCode = HttpStatus.gone;
         return;
       }
-      final upstream = http.Request(request.method, target)
+      // mod: a new ranged GET supersedes older windows of this lease
+      // (mpv probe/seek leftovers otherwise steal Baidu bandwidth).
+      if (request.method == 'GET' &&
+          (request.headers.value('range') ?? '').isNotEmpty) {
+        for (final abort in _windowAborts.toList()) {
+          if (!abort.isCompleted) abort.complete();
+        }
+      }
+      final isHead = request.method == 'HEAD';
+      final upstream = http.Request(isHead ? 'GET' : request.method, target)
         ..followRedirects = false;
+      if (isHead) upstream.headers['Range'] = 'bytes=0-0';
       final includeCookie = (_provider != CloudMediaProvider.baidu &&
               _provider != CloudMediaProvider.ali) ||
           (_provider == CloudMediaProvider.baidu &&
@@ -326,7 +338,17 @@ class CloudMediaLease {
           }
         }
       }
-      final (response, finalTarget) = await _send(upstream);
+      var (response, finalTarget) = await _send(upstream);
+      lastUpstreamStatus = response.statusCode;
+      if (const [403, 429, 502, 503].contains(response.statusCode) &&
+          request.method == 'GET') {
+        await response.stream.listen((_) {}).cancel();
+        await Future<void>.delayed(const Duration(milliseconds: 400));
+        final retry = http.Request('GET', target)..followRedirects = false;
+        retry.headers.addAll(upstream.headers);
+        (response, finalTarget) = await _send(retry);
+        lastUpstreamStatus = response.statusCode;
+      }
       if (_closed || _isCancelled() || !await _isCurrent()) {
         await response.stream.listen((_) {}).cancel();
         request.response.statusCode = HttpStatus.gone;
@@ -359,7 +381,8 @@ class CloudMediaLease {
             cr.$1 == chunkReqStart &&
             cr.$2 >= chunkReqStart &&
             cr.$3 > cr.$2) {
-          final firstEnd = cr.$2;
+          final probeEnd = chunkReqStart + _chunkSize - 1;
+          final firstEnd = cr.$2 > probeEnd ? probeEnd : cr.$2; // mod clamp expanded CR
           final totalSize = cr.$3;
           final finalEnd = chunkReqEnd != null
               ? min(chunkReqEnd, totalSize - 1)
@@ -380,12 +403,14 @@ class CloudMediaLease {
           request.response.headers.set('cache-control', 'no-store');
           request.response.bufferOutput = false;
           if (finalEnd <= firstEnd) {
-            await _pipeMediaStream(response.stream, request.response);
+            await _pipeMediaStream(response.stream, request.response,
+                maxBytes: finalEnd - chunkReqStart + 1);
             return;
           }
           await _pipeMultiWorkerRange(
             target: target,
             firstStream: response.stream,
+            firstBytes: firstEnd - chunkReqStart + 1,
             nextStart: firstEnd + 1,
             finalEnd: finalEnd,
             totalSize: totalSize,
@@ -451,6 +476,7 @@ class CloudMediaLease {
   Future<void> _pipeMultiWorkerRange({
     required Uri target,
     required Stream<List<int>> firstStream,
+    int? firstBytes,
     required int nextStart,
     required int finalEnd,
     required int totalSize,
@@ -486,105 +512,97 @@ class CloudMediaLease {
       int end,
       int expectedLen,
     ) async {
-      StreamSubscription<List<int>>? sub;
-      Timer? idleTimer;
+      // mod: Baidu CDN may expand/shrink Content-Range and reject some
+      // parallel chunks (403/429). Clamp, resync from the exact offset,
+      // and retry instead of truncating the declared stream.
+      final buffer = Uint8List(expectedLen);
+      var offset = 0;
+      var failures = 0;
       try {
-        if (windowAbort.isCompleted || _closed || _isCancelled()) {
-          throw const FormatException('chunk cancelled');
-        }
-        final req = http.AbortableRequest(
-          'GET',
-          target,
-          abortTrigger: windowAbort.future,
-        )..followRedirects = false;
-        final includeCookie = (_provider != CloudMediaProvider.baidu &&
-                _provider != CloudMediaProvider.ali) ||
-            (_provider == CloudMediaProvider.baidu &&
-                isTrustedBaiduAccountMedia(target));
-        _copyHeaders(req.headers, includeCookie: includeCookie);
-        req.headers['Accept-Encoding'] = 'identity';
-        req.headers['Range'] = 'bytes=$start-$end';
-        final (response, _) = await Future.any([
-          _send(req),
-          windowAbort.future.then<(http.StreamedResponse, Uri)>(
-            (_) => throw const FormatException('chunk cancelled'),
-          ),
-        ]);
-        if (windowAbort.isCompleted || _closed || _isCancelled()) {
-          await response.stream.listen((_) {}).cancel();
-          throw const FormatException('chunk cancelled');
-        }
-        final encoding =
-            response.headers['content-encoding']?.toLowerCase() ?? '';
-        final cr = _parseContentRange(response.headers['content-range']);
-        if (response.statusCode != HttpStatus.partialContent ||
-            (encoding.isNotEmpty && encoding != 'identity') ||
-            cr != (start, end, totalSize)) {
-          await response.stream.listen((_) {}).cancel();
-          throw const FormatException('invalid upstream chunk');
-        }
-        final buffer = Uint8List(expectedLen);
-        var offset = 0;
-        final done = Completer<Uint8List>();
-        void finishChunk([Object? err, StackTrace? st]) {
-          idleTimer?.cancel();
-          if (!done.isCompleted) {
-            if (err != null) {
-              done.completeError(err, st);
-            } else if (offset != expectedLen) {
-              done.completeError(const FormatException('truncated chunk'));
-            } else {
-              done.complete(buffer);
+        while (offset < expectedLen) {
+          if (windowAbort.isCompleted || _closed || _isCancelled()) {
+            throw const FormatException('chunk cancelled');
+          }
+          final reqStart = start + offset;
+          final req = http.AbortableRequest('GET', target,
+              abortTrigger: windowAbort.future)
+            ..followRedirects = false;
+          final includeCookie = (_provider != CloudMediaProvider.baidu &&
+                  _provider != CloudMediaProvider.ali) ||
+              (_provider == CloudMediaProvider.baidu &&
+                  isTrustedBaiduAccountMedia(target));
+          _copyHeaders(req.headers, includeCookie: includeCookie);
+          req.headers['Accept-Encoding'] = 'identity';
+          req.headers['Range'] = 'bytes=$reqStart-$end';
+          http.StreamedResponse response;
+          try {
+            final sent = await Future.any([
+              _send(req),
+              windowAbort.future.then<(http.StreamedResponse, Uri)>(
+                  (_) => throw const FormatException('chunk cancelled')),
+            ]);
+            response = sent.$1;
+          } catch (e) {
+            if (windowAbort.isCompleted || ++failures > 3) rethrow;
+            await Future<void>.delayed(
+                Duration(milliseconds: 350 * failures));
+            continue;
+          }
+          lastUpstreamStatus = response.statusCode;
+          final encoding =
+              response.headers['content-encoding']?.toLowerCase() ?? '';
+          final cr = _parseContentRange(response.headers['content-range']);
+          final ok = (response.statusCode == HttpStatus.partialContent &&
+                  cr != null &&
+                  cr.$1 == reqStart &&
+                  cr.$3 == totalSize) ||
+              (response.statusCode == HttpStatus.ok && reqStart == 0);
+          if (!ok || (encoding.isNotEmpty && encoding != 'identity')) {
+            await response.stream.listen((_) {}).cancel();
+            lastErrorKind = 'upstream ${response.statusCode}';
+            if (++failures > 3) {
+              throw FormatException(
+                  'invalid upstream chunk ${response.statusCode}');
             }
+            await Future<void>.delayed(
+                Duration(milliseconds: 350 * failures));
+            continue;
+          }
+          final want = expectedLen - offset;
+          var got = 0;
+          try {
+            await for (final part
+                in response.stream.timeout(const Duration(seconds: 30))) {
+              if (windowAbort.isCompleted || _closed || _isCancelled()) {
+                throw const FormatException('chunk cancelled');
+              }
+              final take = part.length > want - got ? want - got : part.length;
+              if (take > 0) {
+                buffer.setRange(offset + got, offset + got + take, part);
+                got += take;
+              }
+              if (got >= want) break;
+            }
+          } catch (e) {
+            offset += got;
+            if (windowAbort.isCompleted || ++failures > 3) rethrow;
+            await Future<void>.delayed(
+                Duration(milliseconds: 350 * failures));
+            continue;
+          }
+          offset += got;
+          if (got == 0) {
+            if (++failures > 3) {
+              throw const FormatException('truncated chunk');
+            }
+            await Future<void>.delayed(
+                Duration(milliseconds: 350 * failures));
           }
         }
-
-        void resetIdle() {
-          idleTimer?.cancel();
-          idleTimer = Timer(const Duration(seconds: 30), () {
-            finishChunk(TimeoutException('upstream chunk idle'));
-          });
-        }
-
-        resetIdle();
-        sub = response.stream.listen(
-          (part) {
-            if (windowAbort.isCompleted || _closed || _isCancelled()) {
-              finishChunk(const FormatException('chunk cancelled'));
-              return;
-            }
-            resetIdle();
-            if (offset + part.length > expectedLen) {
-              finishChunk(const FormatException('oversized chunk'));
-              return;
-            }
-            buffer.setRange(offset, offset + part.length, part);
-            offset += part.length;
-          },
-          onError: finishChunk,
-          onDone: finishChunk,
-          cancelOnError: true,
-        );
-        _upstreams.add(sub);
-        final abortSub = windowAbort.future.asStream().listen((_) {
-          finishChunk(const FormatException('chunk cancelled'));
-        });
-        try {
-          return await done.future;
-        } finally {
-          await abortSub.cancel();
-        }
+        return buffer;
       } catch (_) {
         releaseChunk(index);
         rethrow;
-      } finally {
-        idleTimer?.cancel();
-        if (sub != null) {
-          _upstreams.remove(sub);
-          try {
-            await sub.cancel();
-          } catch (_) {}
-        }
       }
     }
 
@@ -627,7 +645,7 @@ class CloudMediaLease {
     try {
       // Kick off concurrent workers for chunks 1..N while chunk 0 streams.
       unawaited(pumpSchedule());
-      await _pipeMediaStream(firstStream, sink);
+      await _pipeMediaStream(firstStream, sink, maxBytes: firstBytes);
       var pendingFlushBytes = 0;
       while (writeIndex < totalChunks) {
         if (windowAbort.isCompleted || _closed || _isCancelled()) break;
@@ -688,8 +706,10 @@ class CloudMediaLease {
 
   Future<void> _pipeMediaStream(
     Stream<List<int>> source,
-    HttpResponse sink,
-  ) async {
+    HttpResponse sink, {
+    int? maxBytes,
+  }) async {
+    var sentBytes = 0;
     final done = Completer<void>();
     StreamSubscription<List<int>>? subscription;
     Timer? idleTimer;
@@ -734,13 +754,27 @@ class CloudMediaLease {
           return;
         }
         resetIdleTimer();
+        var part = chunk;
+        if (maxBytes != null) {
+          final remain = maxBytes - sentBytes;
+          if (remain <= 0) {
+            unawaited(finish());
+            return;
+          }
+          if (part.length > remain) part = part.sublist(0, remain);
+        }
+        sentBytes += part.length;
         try {
-          sink.add(chunk);
+          sink.add(part);
         } catch (_) {
           unawaited(finish());
           return;
         }
-        pendingBytes += chunk.length;
+        pendingBytes += part.length;
+        if (maxBytes != null && sentBytes >= maxBytes) {
+          unawaited(finish());
+          return;
+        }
         if (pendingBytes >= _flushThresholdBytes) {
           pendingBytes = 0;
           subscription?.pause(

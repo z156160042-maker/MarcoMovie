@@ -24,6 +24,9 @@ class BadgeTitleGroup extends StatelessWidget {
   final List<String> badges;
   final double logoHeight;
   final double titleFontSize;
+
+  /// Overall scale of the group (logo, title, badge chips).
+  final double scale;
   const BadgeTitleGroup({
     super.key,
     required this.title,
@@ -31,6 +34,7 @@ class BadgeTitleGroup extends StatelessWidget {
     this.badges = const [],
     this.logoHeight = 56,
     this.titleFontSize = 26,
+    this.scale = 1.0,
   });
 
   @override
@@ -42,7 +46,7 @@ class BadgeTitleGroup extends StatelessWidget {
         if (clearLogoUrl.isNotEmpty)
           Image.network(
             clearLogoUrl,
-            height: logoHeight,
+            height: logoHeight * scale,
             fit: BoxFit.contain,
             alignment: Alignment.centerLeft,
             errorBuilder: (_, __, ___) => _textTitle(),
@@ -50,23 +54,23 @@ class BadgeTitleGroup extends StatelessWidget {
         else
           _textTitle(),
         if (badges.isNotEmpty) ...[
-          const SizedBox(height: 6),
+          SizedBox(height: 6 * scale),
           Wrap(
-            spacing: 6,
+            spacing: 6 * scale,
             children: [
               for (final b in badges.take(5))
                 Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  padding: EdgeInsets.symmetric(
+                      horizontal: 8 * scale, vertical: 3 * scale),
                   decoration: BoxDecoration(
                     color: Colors.black.withValues(alpha: 0.45),
-                    borderRadius: BorderRadius.circular(6),
+                    borderRadius: BorderRadius.circular(6 * scale),
                     border: Border.all(color: Colors.white24),
                   ),
                   child: Text(b,
                       style: TextStyle(
                           color: Colors.white,
-                          fontSize: 12,
+                          fontSize: 12 * scale,
                           fontWeight: FontWeight.w600)),
                 ),
             ],
@@ -82,7 +86,7 @@ class BadgeTitleGroup extends StatelessWidget {
         overflow: TextOverflow.ellipsis,
         style: TextStyle(
           color: Colors.white,
-          fontSize: titleFontSize,
+          fontSize: titleFontSize * scale,
           fontWeight: FontWeight.w700,
           shadows: [Shadow(color: Colors.black54, blurRadius: 8)],
         ),
@@ -430,7 +434,10 @@ class _ModBadgeTitleLoaderState extends State<ModBadgeTitleLoader> {
     return ValueListenableBuilder<bool>(
       valueListenable: ModPrefs.badgeTitle,
       builder: (_, enabled, __) => enabled
-          ? _group()
+          ? ValueListenableBuilder<int>(
+              valueListenable: ModPrefs.badgeTitleScale,
+              builder: (_, scalePct, __) => _group(scalePct / 100.0),
+            )
           : Text(widget.title,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
@@ -441,13 +448,14 @@ class _ModBadgeTitleLoaderState extends State<ModBadgeTitleLoader> {
     );
   }
 
-  Widget _group() {
+  Widget _group(double scale) {
     return BadgeTitleGroup(
       title: _match?.title.isNotEmpty == true ? _match!.title : widget.title,
       clearLogoUrl: _logo,
       badges: widget.badges,
       logoHeight: 34,
       titleFontSize: 17,
+      scale: scale,
     );
   }
 }
@@ -1045,6 +1053,24 @@ class _ModSettingsSectionState extends State<ModSettingsSection> {
             subtitle: const Text('播放器左上 clearlogo + 媒体徽章'),
             value: v,
             onChanged: ModPrefs.setBadgeTitle,
+          ),
+        ),
+        ValueListenableBuilder<int>(
+          valueListenable: ModPrefs.badgeTitleScale,
+          builder: (_, v, __) => ListTile(
+            title: const Text('徽章标题大小'),
+            subtitle: const Text('播放器左上徽章标题组整体缩放（默认 2 倍）'),
+            trailing: DropdownButton<int>(
+              value: v,
+              items: const [
+                DropdownMenuItem(value: 100, child: Text('1 倍')),
+                DropdownMenuItem(value: 150, child: Text('1.5 倍')),
+                DropdownMenuItem(value: 200, child: Text('2 倍')),
+              ],
+              onChanged: (nv) {
+                if (nv != null) ModPrefs.setBadgeTitleScale(nv);
+              },
+            ),
           ),
         ),
         SwitchListTile(

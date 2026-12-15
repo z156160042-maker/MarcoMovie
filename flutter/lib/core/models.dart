@@ -998,6 +998,9 @@ class CmsEpisode {
     final uri = Uri.tryParse(url);
     if (uri == null || uri.userInfo.isNotEmpty || uri.hasPort) return null;
     if (uri.scheme == 'mmcloud' && const {'uc', 'baidu', 'ali'}.contains(uri.host)) return uri.host;
+    if (uri.scheme == 'mmcloudlib') {
+      return uri.queryParameters['provider'];
+    }
     if ((uri.scheme == 'mmwogg' && uri.host == 'quark') ||
         (uri.scheme == 'mmquark' && uri.host == 'owned')) return 'quark';
     return null;

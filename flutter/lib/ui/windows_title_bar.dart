@@ -319,7 +319,7 @@ class WindowsTitleBar extends StatelessWidget {
               tooltip: '最小化',
               onTap: onMinimize,
               icon: CupertinoIcons.minus,
-              iconSize: 13,
+              iconSize: 18,
               darkSurface: isDark,
             ),
             _WindowsCaptionButton(
@@ -329,7 +329,7 @@ class WindowsTitleBar extends StatelessWidget {
               icon: isMaximized
                   ? CupertinoIcons.uiwindow_split_2x1
                   : CupertinoIcons.square,
-              iconSize: 12,
+              iconSize: 16,
               darkSurface: isDark,
             ),
             _WindowsCaptionButton(
@@ -338,7 +338,7 @@ class WindowsTitleBar extends StatelessWidget {
               isClose: true,
               onTap: onClose,
               icon: CupertinoIcons.xmark,
-              iconSize: 13,
+              iconSize: 18,
               darkSurface: isDark,
             ),
           ],

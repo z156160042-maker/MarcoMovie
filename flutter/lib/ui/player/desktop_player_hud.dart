@@ -531,8 +531,8 @@ class _DesktopPlayerHudState extends State<DesktopPlayerHud> {
       );
     }
 
-    // Mod: window controls (置顶/最小化/还原/关闭) live in the bottom
-    // control row beside 全屏, not at the top-right corner.
+    // Mod: window controls (置顶/最小化/关闭) back at the top-right
+    // corner (user request); no 还原 button left of 关闭.
     List<Widget> windowControlButtons() => [
           iconAction(
             icon: _alwaysOnTop
@@ -554,19 +554,6 @@ class _DesktopPlayerHudState extends State<DesktopPlayerHud> {
             onPressed: () async {
               try {
                 await windowManager.minimize();
-              } catch (_) {}
-            },
-          ),
-          iconAction(
-            icon: CupertinoIcons.rectangle_on_rectangle,
-            tooltip: '还原/最大化',
-            onPressed: () async {
-              try {
-                if (await windowManager.isMaximized()) {
-                  await windowManager.restore();
-                } else {
-                  await windowManager.maximize();
-                }
               } catch (_) {}
             },
           ),
@@ -673,6 +660,16 @@ class _DesktopPlayerHudState extends State<DesktopPlayerHud> {
               ),
             ),
           ),
+          // Mod: 置顶/最小化/关闭 at the top-right corner.
+          if (!widget.embedded)
+            Positioned(
+              top: 10 + widget.topSafeInset,
+              right: 16,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: windowControlButtons(),
+              ),
+            ),
           // Center canvas transport controls: Rewind 15s, Play/Pause, Forward 15s
           Positioned.fill(
             child: Center(
@@ -845,8 +842,6 @@ class _DesktopPlayerHudState extends State<DesktopPlayerHud> {
                                 widget.isFullscreen ? '退出全屏 (F)' : '全屏 (F)',
                             onPressed: widget.onToggleExpand,
                           ),
-                          // Mod: 置顶/最小化/还原/关闭 beside 全屏.
-                          if (!widget.embedded) ...windowControlButtons(),
                         ],
                       ),
                     ],

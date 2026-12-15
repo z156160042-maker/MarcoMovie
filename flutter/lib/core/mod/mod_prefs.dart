@@ -77,6 +77,8 @@ class ModPrefs {
   static final movieNoSkip = ValueNotifier<bool>(true);
   static final skipEnabled = ValueNotifier<bool>(true);
   static final badgeTitle = ValueNotifier<bool>(true);
+  /// Badge-title group scale in percent (100/150/200, default 200 = 2x).
+  static final badgeTitleScale = ValueNotifier<int>(200);
   static final historyDedupe = ValueNotifier<bool>(true);
   static final playerWindowSize = ValueNotifier<int>(1); // 0=1024x576 1=1280x720 2=1600x900
   static final immersiveHome = ValueNotifier<bool>(true);
@@ -95,6 +97,7 @@ class ModPrefs {
     movieNoSkip.value = p.getBool('mod_movie_no_skip') ?? true;
     skipEnabled.value = p.getBool('mod_skip_enabled') ?? true;
     badgeTitle.value = p.getBool('mod_badge_title') ?? true;
+    badgeTitleScale.value = p.getInt('mod_badge_title_scale') ?? 200;
     historyDedupe.value = p.getBool('mod_history_dedupe') ?? true;
     playerWindowSize.value = p.getInt('mod_player_window_size') ?? 1;
     immersiveHome.value = p.getBool('mod_immersive_home') ?? true;
@@ -119,6 +122,10 @@ class ModPrefs {
       _setBool('mod_skip_enabled', skipEnabled, v);
   static Future<void> setBadgeTitle(bool v) =>
       _setBool('mod_badge_title', badgeTitle, v);
+  static Future<void> setBadgeTitleScale(int v) async {
+    badgeTitleScale.value = v;
+    await (await _p()).setInt('mod_badge_title_scale', v);
+  }
   static Future<void> setHistoryDedupe(bool v) =>
       _setBool('mod_history_dedupe', historyDedupe, v);
   static Future<void> setCarouselIntervalSec(int v) async {
