@@ -3435,6 +3435,17 @@ class _DetailScreenState extends State<DetailScreen> {
           lineIndex: safeLine,
           episodeIndex: safeEp,
           positionMs: effectiveResumeMs,
+          lineName: targetVideo.lines.isNotEmpty &&
+                  safeLine < targetVideo.lines.length
+              ? targetVideo.lines[safeLine].name
+              : '',
+          episodes: targetVideo.lines.isNotEmpty &&
+                  safeLine < targetVideo.lines.length
+              ? [
+                  for (final e in targetVideo.lines[safeLine].episodes)
+                    {'name': e.name, 'url': e.url},
+                ]
+              : const [],
         ),
         minimizeMain: await ModPrefs.minimizeMainOnPlay(),
       );

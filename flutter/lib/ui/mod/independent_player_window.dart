@@ -25,6 +25,10 @@ class ModPlayerPayload {
   final int lineIndex;
   final int episodeIndex;
   final int positionMs;
+  // mod: carry the selected line's episodes so personal netdisk
+  // (mmcloudlib) fid/path survive into the child process.
+  final String lineName;
+  final List<Map<String, String>> episodes;
   const ModPlayerPayload({
     required this.siteKey,
     required this.videoId,
@@ -33,11 +37,14 @@ class ModPlayerPayload {
     this.lineIndex = 0,
     this.episodeIndex = 0,
     this.positionMs = 0,
+    this.lineName = '',
+    this.episodes = const [],
   });
   Map<String, dynamic> toJson() => {
         'siteKey': siteKey, 'videoId': videoId, 'title': title,
         'poster': poster, 'lineIndex': lineIndex,
         'episodeIndex': episodeIndex, 'positionMs': positionMs,
+        'lineName': lineName, 'episodes': episodes,
       };
   static ModPlayerPayload? fromJson(Object? raw) {
     if (raw is! Map) return null;
@@ -49,6 +56,15 @@ class ModPlayerPayload {
       lineIndex: (raw['lineIndex'] as num?)?.toInt() ?? 0,
       episodeIndex: (raw['episodeIndex'] as num?)?.toInt() ?? 0,
       positionMs: (raw['positionMs'] as num?)?.toInt() ?? 0,
+      lineName: (raw['lineName'] ?? '').toString(),
+      episodes: [
+        for (final e in (raw['episodes'] as List? ?? const []))
+          if (e is Map)
+            {
+              'name': (e['name'] ?? '').toString(),
+              'url': (e['url'] ?? '').toString(),
+            },
+      ],
     );
   }
 }
@@ -189,7 +205,24 @@ class _ModPlayerWindowAppState extends State<ModPlayerWindowApp> {
         title: payload.title,
         poster: payload.poster,
       );
-      final video = await client.fetchDetail(site, fallback);
+      // mod: episodes in payload -> play directly, no detail rebuild
+      // (personal netdisk aggregate detail loses fid/path otherwise).
+      final video = payload.episodes.isNotEmpty
+          ? CmsVideo(
+              id: payload.videoId,
+              title: payload.title,
+              poster: payload.poster,
+              lines: [
+                CmsLine(
+                  name: payload.lineName.isEmpty ? '播放' : payload.lineName,
+                  episodes: [
+                    for (final e in payload.episodes)
+                      CmsEpisode(name: e['name'] ?? '', url: e['url'] ?? ''),
+                  ],
+                ),
+              ],
+            )
+          : await client.fetchDetail(site, fallback);
       if (!mounted) return;
       setState(() {
         _player = PlayerScreen(
