@@ -278,6 +278,8 @@ class DesktopPlayerHud extends StatefulWidget {
 
 class _DesktopPlayerHudState extends State<DesktopPlayerHud> {
   bool _alwaysOnTop = false;
+  bool _pip = false; // mod: picture-in-picture floating window
+  Rect? _prePipBounds;
   _DesktopHudQuickMenu? _activeQuickMenu;
   final GlobalKey _bottomControlsKey = GlobalKey();
   double _lastReportedBottomHeight = -1.0;
@@ -534,6 +536,33 @@ class _DesktopPlayerHudState extends State<DesktopPlayerHud> {
     // Mod: window controls (置顶/最小化/关闭) back at the top-right
     // corner (user request); no 还原 button left of 关闭.
     List<Widget> windowControlButtons() => [
+          iconAction(
+            icon: _pip
+                ? CupertinoIcons.rectangle_expand_vertical
+                : CupertinoIcons.rectangle_on_rectangle,
+            tooltip: _pip ? '退出画中画' : '画中画小窗',
+            highlighted: _pip,
+            onPressed: () async {
+              try {
+                if (_pip) {
+                  await windowManager.setAlwaysOnTop(_alwaysOnTop);
+                  if (_prePipBounds != null) {
+                    await windowManager.setBounds(_prePipBounds);
+                  }
+                  if (mounted) setState(() => _pip = false);
+                } else {
+                  _prePipBounds = await windowManager.getBounds();
+                  if (await windowManager.isFullScreen()) {
+                    await windowManager.setFullScreen(false);
+                  }
+                  await windowManager.setAlwaysOnTop(true);
+                  await windowManager.setResizable(true);
+                  await windowManager.setSize(const Size(480, 270));
+                  if (mounted) setState(() => _pip = true);
+                }
+              } catch (_) {}
+            },
+          ),
           iconAction(
             icon: _alwaysOnTop
                 ? CupertinoIcons.pin_fill
