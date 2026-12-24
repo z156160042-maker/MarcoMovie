@@ -513,7 +513,7 @@ extension _WindowsShell on _AdaptiveShellState {
   }
 
   /// Glass capsule used by the immersive home top bar.
-  Widget _modGlass({required Widget child, double radius = 999}) {
+  Widget _modGlass({required Widget child, double radius = 999, double? alpha}) {
     final dark = winDark(context);
     return ClipRRect(
       borderRadius: BorderRadius.circular(radius),
@@ -522,8 +522,8 @@ extension _WindowsShell on _AdaptiveShellState {
         child: Container(
           decoration: BoxDecoration(
             color: dark
-                ? Colors.black.withValues(alpha: .42)
-                : Colors.white.withValues(alpha: .72),
+                ? Colors.black.withValues(alpha: alpha ?? .42)
+                : Colors.white.withValues(alpha: alpha ?? .72),
             borderRadius: BorderRadius.circular(radius),
             border: Border.all(
               color: dark
@@ -677,7 +677,9 @@ extension _WindowsShell on _AdaptiveShellState {
           right: 6,
           width: 142,
           height: 40,
-          child: _modGlass(child: const SizedBox.expand()),
+          // mod: caption pill translucent like the detail page (图2),
+          // not the near-solid white of the home capsules.
+          child: _modGlass(alpha: .38, child: const SizedBox.expand()),
         ),
         Padding(
           // Right inset reserves the caption-button zone.

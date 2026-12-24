@@ -1818,22 +1818,14 @@ extension _WindowsDetail on _DetailScreenState {
                       topInset: topInset,
                       bookmark: bookmark,
                       episodeNames: episodeNames,
+                      synopsis: synopsis,
                     ),
                     Padding(
-                      padding: EdgeInsets.fromLTRB(pad, 6, pad, 0),
+                      padding: EdgeInsets.fromLTRB(pad, 0, pad, 0),
                       child: Column(
                         key: const ValueKey('windows-detail-controls-bar'),
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          if (synopsis.isNotEmpty)
-                            ConstrainedBox(
-                              constraints:
-                                  const BoxConstraints(maxWidth: 860),
-                              child: ModSynopsisBlock(
-                                text: synopsis,
-                                title: _video.title,
-                              ),
-                            ),
                           if (_loading)
                             const Padding(
                               padding: EdgeInsets.only(top: 14),
@@ -1856,7 +1848,7 @@ extension _WindowsDetail on _DetailScreenState {
                                   dark: true,
                                   child: _buildSourceWarningsSection()),
                             ),
-                          const SizedBox(height: 18),
+                          const SizedBox(height: 10),
                           _immersiveEpisodesSection(bookmark),
                           if (hasCastSection)
                             CastAvatarSection(
@@ -1918,6 +1910,7 @@ extension _WindowsDetail on _DetailScreenState {
     required double topInset,
     required WatchHistoryEntry? bookmark,
     required List<String> episodeNames,
+    String synopsis = '',
   }) {
     final hasLines = !_loading && _video.lines.any((l) => l.episodes.isNotEmpty);
     final unifiedSlots = _unifiedEpisodeSlots();
@@ -2230,13 +2223,53 @@ extension _WindowsDetail on _DetailScreenState {
             ),
           ),
           Padding(
-            padding: EdgeInsets.fromLTRB(pad, topInset + 84, pad, 30),
+            // mod: hero bottom sits tight above the episodes section.
+            padding: EdgeInsets.fromLTRB(pad, topInset + 84, pad, 14),
             child: Align(
               alignment: Alignment.bottomLeft,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 860),
-                child: content,
-              ),
+              child: synopsis.isEmpty || box.maxWidth < 900
+                  ? ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 860),
+                      child: synopsis.isEmpty
+                          ? content
+                          : Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                content,
+                                const SizedBox(height: 14),
+                                ModSynopsisBlock(
+                                    text: synopsis, title: _video.title),
+                              ],
+                            ),
+                    )
+                  // mod: synopsis on the right, bottom-aligned with the
+                  // title/action group (图6), everything else unchanged.
+                  : Row(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Flexible(
+                          flex: 6,
+                          child: Align(
+                            alignment: Alignment.bottomLeft,
+                            child: ConstrainedBox(
+                              constraints:
+                                  const BoxConstraints(maxWidth: 860),
+                              child: content,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 48),
+                        Flexible(
+                          flex: 5,
+                          child: Padding(
+                            padding: const EdgeInsets.only(bottom: 4),
+                            child: ModSynopsisBlock(
+                                text: synopsis, title: _video.title),
+                          ),
+                        ),
+                      ],
+                    ),
             ),
           ),
         ],

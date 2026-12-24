@@ -77,8 +77,8 @@ class ModPrefs {
   static final movieNoSkip = ValueNotifier<bool>(true);
   static final skipEnabled = ValueNotifier<bool>(true);
   static final badgeTitle = ValueNotifier<bool>(true);
-  /// Badge-title group scale in percent (100/150/200, default 200 = 2x).
-  static final badgeTitleScale = ValueNotifier<int>(200);
+  /// Badge-title group scale in percent (100/150/200, default 100 = 1x).
+  static final badgeTitleScale = ValueNotifier<int>(100);
   static final historyDedupe = ValueNotifier<bool>(true);
   static final playerWindowSize = ValueNotifier<int>(1); // 0=1024x576 1=1280x720 2=1600x900
   static final immersiveHome = ValueNotifier<bool>(true);
@@ -97,7 +97,17 @@ class ModPrefs {
     movieNoSkip.value = p.getBool('mod_movie_no_skip') ?? true;
     skipEnabled.value = p.getBool('mod_skip_enabled') ?? true;
     badgeTitle.value = p.getBool('mod_badge_title') ?? true;
-    badgeTitleScale.value = p.getInt('mod_badge_title_scale') ?? 200;
+    // One-time migration: the old 2x default shrinks to 1x (图4 size).
+    // A stored 100/150 was a manual choice and is kept; after this,
+    // picking 2x in settings sticks.
+    if (!(p.getBool('mod_badge_scale_v2') ?? false)) {
+      await p.setBool('mod_badge_scale_v2', true);
+      final old = p.getInt('mod_badge_title_scale');
+      if (old == null || old == 200) {
+        await p.setInt('mod_badge_title_scale', 100);
+      }
+    }
+    badgeTitleScale.value = p.getInt('mod_badge_title_scale') ?? 100;
     historyDedupe.value = p.getBool('mod_history_dedupe') ?? true;
     playerWindowSize.value = p.getInt('mod_player_window_size') ?? 1;
     immersiveHome.value = p.getBool('mod_immersive_home') ?? true;

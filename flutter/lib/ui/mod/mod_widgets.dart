@@ -54,23 +54,23 @@ class BadgeTitleGroup extends StatelessWidget {
         else
           _textTitle(),
         if (badges.isNotEmpty) ...[
-          SizedBox(height: 6 * scale),
+          SizedBox(height: 5 * scale),
           Wrap(
-            spacing: 6 * scale,
+            spacing: 5 * scale,
             children: [
               for (final b in badges.take(5))
                 Container(
                   padding: EdgeInsets.symmetric(
-                      horizontal: 8 * scale, vertical: 3 * scale),
+                      horizontal: 6 * scale, vertical: 2 * scale),
                   decoration: BoxDecoration(
                     color: Colors.black.withValues(alpha: 0.45),
-                    borderRadius: BorderRadius.circular(6 * scale),
+                    borderRadius: BorderRadius.circular(5 * scale),
                     border: Border.all(color: Colors.white24),
                   ),
                   child: Text(b,
                       style: TextStyle(
                           color: Colors.white,
-                          fontSize: 12 * scale,
+                          fontSize: 11 * scale,
                           fontWeight: FontWeight.w600)),
                 ),
             ],
@@ -1066,7 +1066,7 @@ class _ModSettingsSectionState extends State<ModSettingsSection> {
           valueListenable: ModPrefs.badgeTitleScale,
           builder: (_, v, __) => ListTile(
             title: const Text('徽章标题大小'),
-            subtitle: const Text('播放器左上徽章标题组整体缩放（默认 2 倍）'),
+            subtitle: const Text('播放器左上徽章标题组整体缩放（默认 1 倍）'),
             trailing: DropdownButton<int>(
               value: v,
               items: const [
